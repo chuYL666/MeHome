@@ -57,28 +57,39 @@ impl Sender {
             return Err(SendError::Disconnected);
         };
         if matches!(event.state, "media" | "audio") {
-            if q.playback_limited {
-                return Err(SendError::PlaybackLimited);
-            }
             let bytes = event.data.as_ref().map_or(0, String::len);
-            let lens_full = event.lens_id.is_some()
-                && q.media
-                    .iter()
-                    .filter(|e| e.state == "media" && e.lens_id == event.lens_id)
-                    .count()
-                    >= 32;
-            if q.media.len() >= 64 || lens_full || q.bytes + bytes > MAX_BYTES {
-                if playback {
-                    // Keep the playable prefix and deliver one marker after it.
-                    // Control replies and original recording leave by their usual paths.
-                    let mut limit = Event::state("playback-preview-limit");
-                    limit.media_generation = event.media_generation;
-                    q.media.push_back(limit);
-                    q.playback_limited = true;
-                    q.recoveries += 1;
+            // 回放限流只压画面：声音包一包只有几百字节，跟着画面一起压掉，
+            // 用户看到的就是「回放有画面、按钮开着却没声」。
+            let audio = event.state == "audio";
+            if audio {
+                // 声音自己也要有上限，但给得比画面宽松：按 50 包/秒算，
+                // 这是前端几秒钟没来取才会撞到的量。
+                if q.bytes + bytes > MAX_BYTES || q.media.len() >= 512 {
+                    return Err(SendError::Full);
+                }
+            } else {
+                if q.playback_limited {
                     return Err(SendError::PlaybackLimited);
                 }
-                return Err(SendError::Full);
+                let lens_full = event.lens_id.is_some()
+                    && q.media
+                        .iter()
+                        .filter(|e| e.state == "media" && e.lens_id == event.lens_id)
+                        .count()
+                        >= 32;
+                if q.media.len() >= 64 || lens_full || q.bytes + bytes > MAX_BYTES {
+                    if playback {
+                        // Keep the playable prefix and deliver one marker after it.
+                        // Control replies and original recording leave by their usual paths.
+                        let mut limit = Event::state("playback-preview-limit");
+                        limit.media_generation = event.media_generation;
+                        q.media.push_back(limit);
+                        q.playback_limited = true;
+                        q.recoveries += 1;
+                        return Err(SendError::PlaybackLimited);
+                    }
+                    return Err(SendError::Full);
+                }
             }
             q.bytes += bytes;
             q.peak = q.peak.max(q.bytes);
@@ -188,7 +199,8 @@ mod tests {
             tx.try_send_video(video(7), true).unwrap();
         }
         assert!(matches!(tx.try_send_video(video(7), true), Err(SendError::PlaybackLimited)));
-        assert!(matches!(tx.try_send(Event::state("audio")), Err(SendError::PlaybackLimited)));
+        // 回放限流只压画面：声音包很小，跟着一起压掉就成了“有画面没声音”。
+        tx.try_send(Event::state("audio")).unwrap();
         tx.try_send(Event::state("recording-stopped")).unwrap();
         assert_eq!(rx.try_recv().unwrap().state, "recording-stopped");
         assert_eq!(rx.try_recv().unwrap().state, "audio");
@@ -197,6 +209,7 @@ mod tests {
         }
         let limit = rx.try_recv().unwrap();
         assert_eq!((limit.state, limit.media_generation), ("playback-preview-limit", 7));
+        assert_eq!(rx.try_recv().unwrap().state, "audio");
         assert!(rx.try_recv().is_err());
         assert!(matches!(tx.try_send_video(video(7), true), Err(SendError::PlaybackLimited)));
         assert_eq!(rx.diagnostics().unwrap().recoveries, 1);

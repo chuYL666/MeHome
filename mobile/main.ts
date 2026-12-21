@@ -941,11 +941,22 @@ class Tile {
 
   setQualities(list) {
     if (!list || !list.length) return;
-    this.qualities = list;
+    // 只保留两档：最低档「流畅」和最高档「全分辨率」，中间档位一律不显示。
+    const two = list.length > 2 ? [list[0], list[list.length - 1]] : list.slice();
+    const wanted = two.map((item, index) => ({
+      id: item.id,
+      label: two.length === 1 || index > 0 ? '全分辨率' : '流畅',
+    }));
+    this.qualities = wanted;
+    if (this.currentQualityId && !wanted.some((item) => item.id === this.currentQualityId)) {
+      this.currentQualityId = wanted[0].id;
+      if (this.hdNode) this.hdNode.textContent = wanted[0].label;
+      this.setQualityLabel(wanted[0].label);
+    }
     if (!this.currentQualityId) {
-      this.currentQualityId = list[0].id;
-      if (this.hdNode) this.hdNode.textContent = list[0].label || list[0].id;
-      this.setQualityLabel(list[0].label || list[0].id);
+      this.currentQualityId = this.qualities[0].id;
+      if (this.hdNode) this.hdNode.textContent = this.qualities[0].label;
+      this.setQualityLabel(this.qualities[0].label);
     }
   }
 
@@ -1371,13 +1382,35 @@ class Tile {
     }
   }
 
+  /// 回放面板的顶边贴着画面底边：按 video 元素的真实位置写 CSS 变量。
+  syncPlaybackTop() {
+    const video = this.video;
+    if (!video || !this.root) return;
+    const rect = video.getBoundingClientRect();
+    const base = this.root.getBoundingClientRect();
+    if (!rect.height || !base.height) return;
+    const top = Math.round(rect.bottom - base.top);
+    if (top <= 0) return;
+    this.root.style.setProperty('--pb-top', `${top}px`);
+  }
+
   async startPlayback(clip, offset = 0) {
     if (!this.playHook) return;
     // 点选录像后先清掉旧直播缓冲并切到回放状态；否则新录像分片到达前，
     // 界面会一直停在上一段直播最后一帧，看起来像“点了没反应”。
     this.playbackMode = true;
     // 回放页是整屏盖层，会盖住画面；播放时把面板压到视频下面，画面才看得见。
+    // 顶部位置按画面真实底边算：不同机型/画幅下 16:9 的假设会差几十像素，
+    // 差一点就会压住画面底部。
     this.root.classList.add('playing');
+    this.syncPlaybackTop();
+    // 转屏/系统栏变化会改画面高度，面板要跟着重新贴边。
+    if (!this.onViewportChange) {
+      this.onViewportChange = () => {
+        if (this.root.classList.contains('playing')) this.syncPlaybackTop();
+      };
+      window.addEventListener('resize', this.onViewportChange);
+    }
     this.queue = [];
     this.pendingRebuild = false;
     this.waitingKeyframe = true;
@@ -1394,6 +1427,18 @@ class Tile {
       this.recNode?.classList.add('on');
       // 面板保持打开：回放中可以直接点另一段换时间，不必先退出回放。
       this.clipsNode.classList.remove('hidden');
+      this.syncPlaybackTop();
+      window.setTimeout(() => this.syncPlaybackTop(), 180);
+      window.setTimeout(() => this.syncPlaybackTop(), 600);
+      // 回放是摄像头重新开一路码流，声音得在新码流上重新挂一次，
+      // 否则按钮是开着的、回放却一直没声。
+      if (!this.audioMuted) {
+        this.audioCodec = undefined;
+        this.audioRate = 0;
+        this.audioNext = 0;
+        this.audioHook?.(false);
+        window.setTimeout(() => this.audioHook?.(true), 350);
+      }
       window.clearTimeout(this.playbackRebuildTimer);
       this.playbackRebuildTimer = window.setTimeout(() => {
         if (this.destroyed || !this.playbackMode || this.live) return;

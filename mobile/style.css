@@ -1393,7 +1393,13 @@ body.tile-open .tabs { display: none !important; }
   box-shadow: 0 1px 2px var(--md-shadow);
 }
 .tile.expanded .acts .tool svg { width: 25px; height: 25px; }
-.tile.expanded .acts .tool.hd { width: 54px; min-width: 0; padding: 0; font-size: 13px; }
+.tile.expanded .acts .tool.hd {
+  width: auto;
+  min-width: 54px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
 .tile.expanded .acts .tool.on,
 .tile.expanded .acts .tool.ptz.on {
   background: var(--md-primary);
@@ -1511,7 +1517,7 @@ body.tile-open .tabs { display: none !important; }
 /* 回放真正开播时，面板压到画面下方，别再整屏盖住回放画面。
    顶栏 52 + 视频 16:9（56.25vw）就是画面底边。 */
 .tile.expanded.playing .clips {
-  top: calc(52px + 56.25vw);
+  top: var(--pb-top, calc(52px + 56.25vw));
   border-radius: 16px 16px 0 0;
   box-shadow: 0 -6px 18px rgba(20, 26, 38, .1);
 }
