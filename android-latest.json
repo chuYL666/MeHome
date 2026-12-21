@@ -1,10 +1,10 @@
 {
-  "version": "1.3.38",
-  "notes": "移植桌面版云端限流补丁：请求统一排队（间隔 350ms）、HTTP 429 按服务端等待秒数全局冷却后只重试幂等读接口、补齐米家安卓客户端会话指纹；登录仍保留账号密码与官方登录页两条兜底通道。",
-  "assetName": "mijia-android-1.3.38-arm64.apk",
-  "mirrorUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.38-arm64.apk",
-  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.38-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.38/mijia-android-1.3.38-arm64.apk",
-  "size": 13011244,
-  "sha256": "02eddc2dc946e6c3bfb6716c4e34ca61d0faf7da7d7e7f507716666b342fda24"
+  "version": "1.3.39",
+  "notes": "单路摄像头页与存储卡回放页照官方米家改版：返回条 + 16:9 画面 + 圆形图标行 + 功能卡片，回放页带日期翻页、24 小时时间轴与两列缩略图网格，播过的片段自动抓帧当封面。",
+  "assetName": "mijia-android-1.3.39-arm64.apk",
+  "mirrorUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.39-arm64.apk",
+  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.39-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.39/mijia-android-1.3.39-arm64.apk",
+  "size": 13029136,
+  "sha256": "3a47fe469039de834cc8bf0f3328733bfe8417719a33e3566e694f97ae271765"
 }
