@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use crate::auth::{self, Credentials, LoginAttempt, PollResult};
 use crate::cloud::Cloud;
 use crate::error::{AppError, Result};
+use serde::Serialize;
 use crate::models::{Device, DevicePanel, Home, PollView, QrView, SessionView};
 use crate::monitor::{Registry, Row};
 use crate::spec::SpecRepository;
@@ -57,6 +58,8 @@ pub struct MobileState {
     /// 只有 WebView 明确报告不支持 HEVC MSE 时才开启；开启后 HEVC 分片
     /// 同时投递给原生 ExoPlayer，WebView 不再尝试用它自己的 MSE 解码。
     native_hevc: AtomicBool,
+    /// 看板清单短缓存：刚拉过的家庭清单直接复用，省掉进看板时重复拉设备表。
+    overview: Mutex<HashMap<String, (std::time::Instant, OverviewView)>>,
 }
 
 impl MobileState {
@@ -67,6 +70,7 @@ impl MobileState {
             devices: std::sync::RwLock::new(HashMap::new()),
             specs: Arc::new(SpecRepository::new()?),
             native_hevc: AtomicBool::new(false),
+            overview: Mutex::new(HashMap::new()),
         })
     }
     async fn stored_credentials(&self) -> Result<Option<auth::Credentials>> {
@@ -1471,6 +1475,64 @@ async fn mobile_shortcuts(
     Ok(out)
 }
 
+/// 看板一次取全：设备清单 + 监控清单。
+/// 以前前端分别调 mobile_devices / mobile_cameras，每个命令都要重新拉一遍
+/// 家庭下的设备清单（自己 + 共享），进看板要干等好几秒；这里只拉一遍。
+#[derive(Serialize, Clone)]
+pub struct OverviewView {
+    pub devices: Vec<Device>,
+    pub monitors: Vec<Device>,
+}
+
+#[tauri::command]
+async fn mobile_overview(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    force: Option<bool>,
+) -> Result<OverviewView> {
+    // 20 秒内的清单直接复用：切页、点看板来回不用重新拉一遍云端设备表。
+    if force != Some(true) {
+        let cache = state.overview.lock().await;
+        if let Some((at, view)) = cache.get(&home_id) {
+            if at.elapsed() < std::time::Duration::from_secs(20) {
+                return Ok(view.clone());
+            }
+        }
+    }
+    let cloud = state.cloud().await?;
+    let home = state.home(&home_id, &cloud).await?;
+    // 两组清单 + 共享设备目录并发取，避免串行三次往返。
+    let (home_list, monitor_list, shared) = tokio::join!(
+        cloud.home_devices(&home),
+        cloud.monitor_devices(&home),
+        cloud.separated_devices()
+    );
+    let mut devices = home_list?;
+    let mut seen: HashSet<String> = devices.iter().map(|d| d.did.clone()).collect();
+    if let Ok(shared) = shared {
+        for (_, device) in shared {
+            if seen.insert(device.did.clone()) {
+                devices.push(device);
+            }
+        }
+    }
+    let mut monitors = monitor_list.unwrap_or_default();
+    monitors.retain(crate::monitor::eligible);
+    if monitors.is_empty() {
+        monitors = devices
+            .iter()
+            .filter(|device| crate::monitor::eligible(device))
+            .cloned()
+            .collect();
+    }
+    let view = OverviewView { devices, monitors };
+    if let Ok(mut cache) = state.overview.try_lock() {
+        cache.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(120));
+        cache.insert(home_id, (std::time::Instant::now(), view.clone()));
+    }
+    Ok(view)
+}
+
 #[tauri::command]
 async fn mobile_cameras(
     state: tauri::State<'_, MobileState>,
@@ -1938,6 +2000,7 @@ pub fn run() {
             mobile_set_property,
             mobile_run_action,
             mobile_shortcuts,
+            mobile_overview,
             mobile_cameras,
             mobile_monitor_create,
             mobile_monitor_listen,

@@ -233,6 +233,14 @@ function recentTimeLabel(start) {
   const date = new Date(start * 1000);
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
+/// 有些固件把「是不是移动侦测」这一位一直写成 1，整天几百段全变移动，
+/// 于是判断一下：一天里超过 85% 都标了移动，就当这台机器没给可靠的事件标记。
+function eventReliable(rows) {
+  if (!rows.length) return false;
+  const events = rows.filter((clip) => clip.event).length;
+  if (!events) return false;
+  return rows.length < 30 || events / rows.length < 0.85;
+}
 /// 片段的起止区间，例如 14:32-14:33。
 function clipRange(clip) {
   const from = new Date(clip.start * 1000);
@@ -965,7 +973,7 @@ class Tile {
     if (this.recNode) this.recNode.classList.toggle('hidden', !this.playbackSupported);
     if (!open && this.clipsNode) {
       this.clipsNode.classList.add('hidden');
-      this.root.classList.remove('clips-open');
+      this.root.classList.remove('clips-open', 'playing');
     }
   }
 
@@ -988,7 +996,7 @@ class Tile {
       this.setRecLabel('回放', '查看存储卡录像');
       this.recNode?.classList.remove('on');
       this.clipsNode.classList.add('hidden');
-      this.root.classList.remove('clips-open');
+      this.root.classList.remove('clips-open', 'playing');
       this.setState('waiting-frame', '正在切回直播…');
       // 不要在这里立刻重建播放器：直播流真正到达时 stream_revision 会变，
       // feed() 里只重建这一次。以前这里先重建、revision 变化又重建，
@@ -1163,7 +1171,9 @@ class Tile {
       // 移动侦测再把橙色细条盖在底条上，避免一分钟一格把底条切成碎条。
       const runs = [];
       const events = [];
-      for (const clip of dayClips(this.clipDay)) {
+      const dayRows = dayClips(this.clipDay);
+      const showEvents = eventReliable(dayRows);
+      for (const clip of dayRows) {
         const end = clip.start + Math.max(1, clip.duration || 60);
         const last = runs[runs.length - 1];
         if (last && clip.start - last.end <= 8) {
@@ -1171,7 +1181,7 @@ class Tile {
         } else {
           runs.push({ start: clip.start, end });
         }
-        if (!clip.event) continue;
+        if (!clip.event || !showEvents) continue;
         const tail = events[events.length - 1];
         if (tail && clip.start - tail.end <= 8) tail.end = Math.max(tail.end, end);
         else events.push({ start: clip.start, end });
@@ -1250,7 +1260,9 @@ class Tile {
       renderGrid();
     });
     const renderGrid = () => {
-      const rows = dayClips(this.clipDay).slice().sort((a, b) => b.start - a.start);
+      const dayRows = dayClips(this.clipDay);
+      const showEvents = eventReliable(dayRows);
+      const rows = dayRows.slice().sort((a, b) => b.start - a.start);
       grid.replaceChildren();
       empty.classList.toggle('hidden', rows.length > 0);
       const shown = this.clipShown || 60;
@@ -1259,8 +1271,9 @@ class Tile {
         card.type = 'button';
         card.className = 'pb-card';
         const key = thumbKey(this.device.did, this.lens, clip.start);
+        const isEvent = clip.event && showEvents;
         const thumb = document.createElement('span');
-        thumb.className = clip.event ? 'pb-thumb event' : 'pb-thumb';
+        thumb.className = isEvent ? 'pb-thumb event' : 'pb-thumb';
         thumb.dataset.key = key;
         const cached = thumbStore.get(key);
         if (cached) {
@@ -1277,7 +1290,7 @@ class Tile {
         bg.className = 'pb-bgtime';
         bg.textContent = `${recentTimeLabel(clip.start)}`;
         thumb.append(bg);
-        if (clip.event) {
+        if (isEvent) {
           const badge = document.createElement('u');
           badge.className = 'pb-badge';
           badge.textContent = '移动';
@@ -1363,6 +1376,8 @@ class Tile {
     // 点选录像后先清掉旧直播缓冲并切到回放状态；否则新录像分片到达前，
     // 界面会一直停在上一段直播最后一帧，看起来像“点了没反应”。
     this.playbackMode = true;
+    // 回放页是整屏盖层，会盖住画面；播放时把面板压到视频下面，画面才看得见。
+    this.root.classList.add('playing');
     this.queue = [];
     this.pendingRebuild = false;
     this.waitingKeyframe = true;
@@ -2656,6 +2671,8 @@ async function loadHome(homeId) {
     wall.ensureTile(device.did, 0);
   }
   wall.layoutTiles();
+  // 监控墙起流的同时后台预热看板清单，切到看板就不用再等云端。
+  void invoke('mobile_overview', { homeId, force: false }).catch(() => {});
   await wall.open(homeId, chosen);
 }
 
@@ -2748,33 +2765,92 @@ function renderOverview(devices, monitors, states = dashStates) {
   );
 }
 
-async function loadDashboard(homeId) {
+/// 看板缓存：上次的清单与开关状态先画出来，网络回来再刷新，
+/// 这样再进看板不用干等云端。
+const DASH_CACHE_KEY = 'mijia.mobile.dash.v1';
+let dashSeq = 0;
+
+function readDashCache(homeId) {
+  try {
+    const raw = window.localStorage.getItem(DASH_CACHE_KEY);
+    if (!raw) return null;
+    const cache = JSON.parse(raw);
+    if (!cache || cache.homeId !== homeId || !Array.isArray(cache.devices)) return null;
+    const states = new Map((cache.states || []).map((item) => [item.did, item]));
+    return { devices: cache.devices, monitors: cache.monitors || [], states };
+  } catch {
+    return null;
+  }
+}
+
+function writeDashCache(homeId, devices, monitors, states) {
+  try {
+    window.localStorage.setItem(
+      DASH_CACHE_KEY,
+      JSON.stringify({ homeId, devices, monitors, states: [...states.values()] }),
+    );
+  } catch {
+    /* 存不下就算了，缓存只是加速，不影响功能。 */
+  }
+}
+
+async function loadDashboard(homeId, force = false) {
   const notice = el('dash-notice');
   if (!homeId) return;
+  const seq = ++dashSeq;
+  // 先拿缓存秒开，用户不用对着空白等云端。
+  const cached = readDashCache(homeId);
+  if (cached) {
+    renderOverview(cached.devices, cached.monitors, cached.states);
+    notice.textContent = '正在刷新…';
+    notice.classList.remove('hidden');
+  }
   try {
-    const [devices, monitors] = await Promise.all([
-      invoke('mobile_devices', { homeId }),
-      invoke('mobile_cameras', { homeId }),
-    ]);
+    // 一个命令取全设备与监控清单，不再分别拉两遍家庭设备表。
+    const overview = await invoke('mobile_overview', { homeId, force });
+    if (seq !== dashSeq) return;
+    const devices = overview?.devices || [];
+    const monitors = overview?.monitors || [];
+    const keep = new Map();
+    for (const device of devices) {
+      const old = dashStates.get(device.did);
+      if (old) keep.set(device.did, old);
+    }
+    renderOverview(devices, monitors, keep);
     const targets = devices.filter((device) => device.online && (isLight(device) || isAir(device) || isPlug(device)));
-    let states = new Map();
     if (targets.length) {
       try {
         const shortcuts = await invoke('mobile_shortcuts', {
           homeId,
           dids: targets.map((device) => device.did),
         });
-        states = new Map(shortcuts.map((item) => [item.did, item]));
+        if (seq !== dashSeq) return;
+        const states = new Map();
+        for (const item of shortcuts) {
+          const old = dashStates.get(item.did);
+          // 读不到开关态时沿用上次读到的，别把“开”闪成“关”。
+          states.set(item.did, item.on == null && old ? { ...item, on: old.on } : item);
+        }
+        writeDashCache(homeId, devices, monitors, states);
+        renderOverview(devices, monitors, states);
       } catch {
         /* 读不到开关状态时分类统计按 0 台工作中显示，不影响设备清单。 */
+        writeDashCache(homeId, devices, monitors, new Map());
       }
+    } else {
+      writeDashCache(homeId, devices, monitors, new Map());
     }
-    renderOverview(devices, monitors, states);
     notice.classList.add('hidden');
   } catch (error) {
-    notice.textContent = `看板加载失败：${error?.message || error}`;
-    notice.classList.remove('hidden');
-    renderOverview([], [], new Map());
+    if (seq !== dashSeq) return;
+    if (!cached) {
+      renderOverview([], [], new Map());
+      notice.textContent = `看板加载失败：${error?.message || error}`;
+      notice.classList.remove('hidden');
+    } else {
+      notice.textContent = '刷新失败，显示的是上次的数据。';
+      notice.classList.remove('hidden');
+    }
   }
 }
 
@@ -3269,7 +3345,7 @@ el('tab-dash').addEventListener('click', () => {
   show('dash');
   void loadDashboard(currentHomeId);
 });
-el('dash-refresh').addEventListener('click', () => void loadDashboard(currentHomeId));
+el('dash-refresh').addEventListener('click', () => void loadDashboard(currentHomeId, true));
 el('dash-home').addEventListener('change', (event) => {
   currentHomeId = event.target.value;
   el('home').value = currentHomeId;
