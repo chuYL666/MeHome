@@ -444,7 +444,7 @@ async fn mobile_recordings(
     Ok(reply.clips.unwrap_or_default())
 }
 
-/// 开始播放某段存储卡录像。
+/// 开始播放某段存储卡录像。offset 是从这一段第几秒开始，回放页拖时间轴定位时用。
 #[tauri::command]
 async fn mobile_playback(
     state: tauri::State<'_, MobileState>,
@@ -454,6 +454,7 @@ async fn mobile_playback(
     did: String,
     start: u64,
     channel: u32,
+    offset: Option<u32>,
 ) -> Result<()> {
     state
         .registry
@@ -465,7 +466,7 @@ async fn mobile_playback(
             crate::camera::media_control::Operation::Playback {
                 start,
                 channel,
-                offset: 0,
+                offset: offset.unwrap_or(0),
                 speed: 1,
             },
         )

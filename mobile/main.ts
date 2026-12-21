@@ -194,6 +194,52 @@ document.addEventListener('fullscreenchange', () => {
   theaterExitHook?.();
 });
 
+// 回放片段封面：只有用户在回放页真的播过某一段，才会从 <video> 上抓一帧存下来。
+// 存 localStorage 是为了下次打开回放页还能看到上次的封面；上限 80 张，超了丢最旧的。
+const THUMB_STORE_KEY = 'mijia.mobile.clip-thumbs.v1';
+const thumbStore = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem(THUMB_STORE_KEY) || '{}');
+  for (const [key, value] of Object.entries(saved)) {
+    if (typeof value === 'string' && value.startsWith('data:image/')) thumbStore.set(key, value);
+  }
+} catch {
+  /* 存的是坏数据就当没有 */
+}
+function thumbKey(did, lens, start) {
+  return `${did}|${lens}|${start}`;
+}
+function rememberThumb(key, url) {
+  thumbStore.set(key, url);
+  while (thumbStore.size > 80) thumbStore.delete(thumbStore.keys().next().value);
+  try {
+    localStorage.setItem(THUMB_STORE_KEY, JSON.stringify(Object.fromEntries(thumbStore)));
+  } catch {
+    // 空间不够就退一半再存一次，实在不行这次就不落盘，内存里照样能看。
+    const keys = [...thumbStore.keys()];
+    for (const old of keys.slice(0, Math.floor(keys.length / 2))) thumbStore.delete(old);
+    try {
+      localStorage.setItem(THUMB_STORE_KEY, JSON.stringify(Object.fromEntries(thumbStore)));
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+/// 片段起始时刻，回放网格上的大字时间。
+function recentTimeLabel(start) {
+  const date = new Date(start * 1000);
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+/// 片段的起止区间，例如 14:32-14:33。
+function clipRange(clip) {
+  const from = new Date(clip.start * 1000);
+  const to = new Date((clip.start + Math.max(1, clip.duration || 60)) * 1000);
+  return `${pad2(from.getHours())}:${pad2(from.getMinutes())}-${pad2(to.getHours())}:${pad2(to.getMinutes())}`;
+}
+
 class Tile {
   constructor(device, lens) {    this.device = device;
     this.lens = lens || 0;
@@ -221,6 +267,13 @@ class Tile {
     this.playbackSupported = false;
     this.talkFormat = undefined;
     this.playbackMode = false;
+    // 放大页的方向盘默认收起，点圆形「云台」图标才展开，画面不被按键占着。
+    this.ptzOpen = false;
+    // 回放页当前选中的日期（YYYY-MM-DD）与是否只看已缓存的封面。
+    this.clipDay = '';
+    this.clipDays = [];
+    this.clipList = [];
+    this.clipThumbBusy = false;
     this.fullNode = undefined;
     this.playbackRebuildTimer = 0;
     this.waitingKeyframe = true;
@@ -357,40 +410,104 @@ class Tile {
       });
       pad.append(key);
     }
+    // 方向盘中心留个装饰圆点，像官方的圆盘，不至于中间空一块。
+    const hub = document.createElement('span');
+    hub.className = 'pad-hub';
+    pad.append(hub);
     this.padNode = pad;
     const acts = document.createElement('div');
     acts.className = 'acts hidden';
-    const rec = document.createElement('button');
-    rec.type = 'button';
-    rec.className = 'act rec';
-    rec.textContent = '回放';
-    rec.addEventListener('click', (event) => {
-      event.stopPropagation();
-      void this.togglePlayback();
-    });
     const full = document.createElement('button');
     full.type = 'button';
-    full.className = 'act full';
-    full.textContent = '全屏';
+    full.className = 'tool full';
+    full.setAttribute('aria-label', '全屏');
+    full.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5"/></svg>';
     full.addEventListener('click', (event) => {
       event.stopPropagation();
       void this.toggleFullscreen();
     });
-    // 底部操作区分两组：左侧功能键（画质、声音、对讲、回放、全屏），右侧云台方向盘，
-    // 中间留足间距，避免方向键和功能键挨在一起被误触。
+    // 云台在图标行里只负责开合方向盘，方向键仍然放在画面下方单独一排，
+    // 避免手指按方向时误触到别的按钮。
+    const ptz = document.createElement('button');
+    ptz.type = 'button';
+    ptz.className = 'tool ptz';
+    ptz.setAttribute('aria-label', '云台');
+    ptz.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6.4" r="3.1"/><path d="M12 9.5v5.2M8.4 21l3.6-4.6 3.6 4.6z"/></svg>';
+    ptz.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.ptzOpen = !this.ptzOpen;
+      this.paintPad();
+    });
+    // 放大页照官方米家 App：画面下方是一排圆形图标（声音 / 对讲 / 云台 / 清晰度 / 全屏），
+    // 再往下是白卡片式的功能列表（回放 / 画面设置）。
     const toolRow = document.createElement('div');
     toolRow.className = 'tool-row';
-    toolRow.append(hd, sound, mic, rec, full);
+    toolRow.append(sound, mic, ptz, hd, full);
     acts.append(toolRow);
+    const cards = document.createElement('div');
+    cards.className = 'page-cards hidden';
+    const rec = document.createElement('button');
+    rec.type = 'button';
+    rec.className = 'page-card rec';
+    const recIcon = document.createElement('span');
+    recIcon.className = 'pc-ico';
+    recIcon.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 9.4l5 2.6-5 2.6z"/></svg>';
+    const recBody = document.createElement('span');
+    recBody.className = 'pc-body';
+    const recLabel = document.createElement('b');
+    recLabel.textContent = '回放';
+    const recSub = document.createElement('i');
+    recSub.textContent = '查看存储卡录像';
+    recBody.append(recLabel, recSub);
+    const recGo = document.createElement('span');
+    recGo.className = 'pc-go';
+    recGo.textContent = '›';
+    rec.append(recIcon, recBody, recGo);
+    rec.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void this.togglePlayback();
+    });
+    const qualityCard = document.createElement('button');
+    qualityCard.type = 'button';
+    qualityCard.className = 'page-card quality';
+    const qualityIcon = document.createElement('span');
+    qualityIcon.className = 'pc-ico';
+    qualityIcon.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8.5v4l2.6 1.8"/></svg>';
+    const qualityBody = document.createElement('span');
+    qualityBody.className = 'pc-body';
+    const qualityLabel = document.createElement('b');
+    qualityLabel.textContent = '画面设置';
+    const qualitySub = document.createElement('i');
+    qualitySub.textContent = '清晰度';
+    qualityBody.append(qualityLabel, qualitySub);
+    const qualityGo = document.createElement('span');
+    qualityGo.className = 'pc-go';
+    qualityGo.textContent = '›';
+    qualityCard.append(qualityIcon, qualityBody, qualityGo);
+    qualityCard.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.cycleQuality();
+    });
+    cards.append(rec, qualityCard);
     const clips = document.createElement('div');
     clips.className = 'clips hidden';
     // 列表内滚动/点选都不要冒泡到 root，否则会误触"放大/还原"把整格收起。
     clips.addEventListener('click', (event) => event.stopPropagation());
     this.actsNode = acts;
     this.recNode = rec;
+    this.recLabelNode = recLabel;
+    this.recSubNode = recSub;
+    this.qualityCardNode = qualityCard;
+    this.qualitySubNode = qualitySub;
+    this.cardsNode = cards;
+    this.ptzNode = ptz;
     this.fullNode = full;
     this.clipsNode = clips;
-    root.append(bar, video, state, pad, acts, clips);
+    root.append(bar, video, state, acts, cards, pad, clips);
     this.soundNode = sound;
     this.hdNode = hd;
     this.micNode = mic;
@@ -404,6 +521,8 @@ class Tile {
         return;
       }
       root.classList.toggle('expanded');
+      // 放大页是整屏视图，底部「监控 / 看板」标签栏要让开。
+      document.body.classList.toggle('tile-open', root.classList.contains('expanded'));
       this.paintPad();
       if (nativeHevc) {
         if (root.classList.contains('expanded')) this.hideNative();
@@ -818,6 +937,7 @@ class Tile {
     if (!this.currentQualityId) {
       this.currentQualityId = list[0].id;
       if (this.hdNode) this.hdNode.textContent = list[0].label || list[0].id;
+      this.setQualityLabel(list[0].label || list[0].id);
     }
   }
 
@@ -836,15 +956,28 @@ class Tile {
   paintPad() {
     if (!this.padNode) return;
     const open = this.root.classList.contains('expanded');
-    this.padNode.classList.toggle('hidden', !open || !this.ptzSupported);
-    if (this.actsNode) {
-      this.actsNode.classList.toggle('hidden', !open);
-      this.recNode.classList.toggle('hidden', !this.playbackSupported);
-    }
+    const theater = this.root.classList.contains('theater');
+    this.padNode.classList.toggle('hidden', !open || theater || !this.ptzSupported || !this.ptzOpen);
+    if (this.ptzNode) this.ptzNode.classList.toggle('hidden', !this.ptzSupported);
+    if (this.actsNode) this.actsNode.classList.toggle('hidden', !open);
+    if (this.cardsNode) this.cardsNode.classList.toggle('hidden', !open || theater);
+    if (this.qualityCardNode) this.qualityCardNode.classList.toggle('hidden', !this.qualities.length);
+    if (this.recNode) this.recNode.classList.toggle('hidden', !this.playbackSupported);
     if (!open && this.clipsNode) {
       this.clipsNode.classList.add('hidden');
       this.root.classList.remove('clips-open');
     }
+  }
+
+  /// 「画面设置」卡片下面那行小字显示当前清晰度。
+  setQualityLabel(label) {
+    if (this.qualitySubNode && label) this.qualitySubNode.textContent = `清晰度 · ${label}`;
+  }
+
+  /// 放大页「回放」卡片的标题/副标题：回放过程中显示成「直播」，点一下切回实时画面。
+  setRecLabel(label, sub) {
+    if (this.recLabelNode) this.recLabelNode.textContent = label;
+    if (this.recSubNode && sub) this.recSubNode.textContent = sub;
   }
 
   /// 回放：先取存储卡录像索引，点一段开始播，再点一次回到直播。
@@ -852,10 +985,8 @@ class Tile {
     if (!this.playbackHook || !this.liveHook) return;
     if (this.playbackMode) {
       this.playbackMode = false;
-      if (this.recNode) {
-        this.recNode.textContent = '回放';
-        this.recNode.classList.remove('on');
-      }
+      this.setRecLabel('回放', '查看存储卡录像');
+      this.recNode?.classList.remove('on');
       this.clipsNode.classList.add('hidden');
       this.root.classList.remove('clips-open');
       this.setState('waiting-frame', '正在切回直播…');
@@ -879,7 +1010,7 @@ class Tile {
       }, 5000);
       return;
     }
-    if (this.recNode) this.recNode.textContent = '加载中';
+    this.setRecLabel('加载中', '正在读取存储卡');
     try {
       // 原生模式下平时 <video> 是隐藏的；回放走 WebView/MSE，必须先恢复，
       // 并在有回放流时补建播放器。
@@ -888,7 +1019,7 @@ class Tile {
         if (!this.player) this.player = this.buildPlayer();
       }
       const clips = await this.playbackHook();
-      if (this.recNode) this.recNode.textContent = '回放';
+      this.setRecLabel('回放', '查看存储卡录像');
       if (!clips || !clips.length) {
         this.setState('error', '存储卡里没有找到录像');
         setTimeout(() => this.setState(this.live ? 'live' : 'waiting-frame', ''), 2500);
@@ -896,34 +1027,52 @@ class Tile {
       }
       this.renderClips(clips);
     } catch (error) {
-      if (this.recNode) this.recNode.textContent = '回放';
+      this.setRecLabel('回放', '查看存储卡录像');
       this.setState('error', `回放不可用：${error?.message || error}`);
     }
   }
 
+  /// 回放页：照官方米家排成「顶部返回条 → 日期翻页 → 24 小时时间轴 → 片段网格」。
+  /// 存储卡按分钟存段，一天上千段，所以时间轴用 canvas 画（点哪跳哪），
+  /// 网格分批渲染，避免安卓 WebView 一次插上千个节点卡死。
   renderClips(clips) {
     const box = this.clipsNode;
-    // 原生视频层在最上面，录像列表会被它盖住；打开列表先收起原生层，
-    // 返回直播后第一帧到达时会自动重新显示。
+    // 原生视频层在最上面，回放页会被它盖住；打开先收起原生层。
     if (nativeHevc) this.hideNative();
     box.replaceChildren();
+    this.clipList = clips.slice().sort((a, b) => a.start - b.start);
+    const two = (value) => String(value).padStart(2, '0');
+    const dayOf = (start) => {
+      const d = new Date(start * 1000);
+      return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+    };
+    const days = [];
+    for (const clip of this.clipList) {
+      const key = dayOf(clip.start);
+      if (!days.includes(key)) days.push(key);
+    }
+    this.clipDays = days.sort().reverse();
+    if (!this.clipDays.includes(this.clipDay)) this.clipDay = this.clipDays[0];
+
+    // 顶部：返回 + 标题 + 声音
     const head = document.createElement('div');
-    head.className = 'clip-head';
-    const title = document.createElement('span');
-    title.textContent = `存储卡录像 · ${clips.length}段`;
+    head.className = 'pb-head';
     const back = document.createElement('button');
     back.type = 'button';
-    back.className = 'clip-back';
-    back.textContent = '返回直播';
+    back.className = 'pb-back';
+    back.setAttribute('aria-label', '返回直播');
+    back.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5L7.5 12 15 19.5"/></svg>';
     back.addEventListener('click', (event) => {
       event.stopPropagation();
       void this.togglePlayback();
     });
-    // 回放顶部栏黄圈位置放声音开关，复用现场声音的静音状态和 toggleAudio。
+    const title = document.createElement('span');
+    title.className = 'pb-title';
+    title.textContent = '存储卡回放';
     const clipSound = document.createElement('button');
     clipSound.type = 'button';
-    clipSound.className = 'clip-sound';
-    clipSound.setAttribute('aria-label', this.audioMuted ? '打开声音' : '关闭声音');
+    clipSound.className = 'pb-sound';
     clipSound.innerHTML =
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.8v12.4L7.2 14.5H4z"/><path d="M15.6 9.2a4 4 0 0 1 0 5.6"/></svg>';
     clipSound.addEventListener('click', (event) => {
@@ -934,87 +1083,282 @@ class Tile {
     });
     this.clipSoundNode = clipSound;
     this.paintClipSound(clipSound);
-    head.append(title, clipSound, back);
-    const list = document.createElement('div');
-    list.className = 'clip-list';
-    // 存储卡按分钟存段，一天上千段。以前只画最新 120 段（约两小时），
-    // 晚上打开就只看到晚上、白天全被截掉。现在按天分组列全索引：
-    // 顶部日期 chips 选天，下面列当天全部时间段， newest 在前，可滚动。
-    const two = (value) => String(value).padStart(2, '0');
-    const days = new Map();
-    for (const clip of clips) {
-      const d = new Date(clip.start * 1000);
-      const key = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-      if (!days.has(key)) days.set(key, []);
-      days.get(key).push(clip);
-    }
-    const keys = [...days.keys()].sort().reverse();
-    // 日期 chips 默认只展示最近 7 天；更早的日期先折叠，点“展开更早日期”再显示。
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const olderKeys = keys.filter((key) => new Date(`${key}T00:00:00`).getTime() < sevenDaysAgo);
-    let daysExpanded = false;
-    const dayRow = document.createElement('div');
-    dayRow.className = 'clip-days';
-    const paintDay = (key) => {
-      for (const chip of dayRow.children) {
-        chip.classList.toggle('on', chip.dataset.day === key);
+    head.append(back, title, clipSound);
+
+    // 日期翻页：‹ 12月21日 周日 · 128段 ›
+    const dayBar = document.createElement('div');
+    dayBar.className = 'pb-day';
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'pb-arrow';
+    prev.textContent = '‹';
+    prev.setAttribute('aria-label', '前一天');
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'pb-arrow';
+    next.textContent = '›';
+    next.setAttribute('aria-label', '后一天');
+    const dayLabel = document.createElement('span');
+    dayLabel.className = 'pb-daylabel';
+    const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const dayClips = (key) => this.clipList.filter((clip) => dayOf(clip.start) === key);
+    const paintDay = () => {
+      const index = this.clipDays.indexOf(this.clipDay);
+      const rows = dayClips(this.clipDay);
+      const date = new Date(`${this.clipDay}T00:00:00`);
+      dayLabel.textContent = `${date.getMonth() + 1}月${date.getDate()}日 ${week[date.getDay()] ?? ''} · ${rows.length}段`;
+      prev.disabled = index >= this.clipDays.length - 1;
+      next.disabled = index <= 0;
+      this.clipShown = 0;
+      drawTimeline();
+      renderGrid();
+    };
+    const step = (delta) => {
+      const index = this.clipDays.indexOf(this.clipDay) + delta;
+      if (index < 0 || index >= this.clipDays.length) return;
+      this.clipDay = this.clipDays[index];
+      paintDay();
+    };
+    prev.addEventListener('click', (event) => {
+      event.stopPropagation();
+      step(1);
+    });
+    next.addEventListener('click', (event) => {
+      event.stopPropagation();
+      step(-1);
+    });
+    dayBar.append(prev, dayLabel, next);
+
+    // 24 小时时间轴：底色是整天的刻度，蓝色=普通录像，橙色=移动侦测。
+    const timeline = document.createElement('div');
+    timeline.className = 'pb-timeline';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'pb-canvas';
+    timeline.append(canvas);
+    const marker = document.createElement('i');
+    marker.className = 'pb-marker hidden';
+    timeline.append(marker);
+
+    const drawTimeline = () => {
+      const width = timeline.clientWidth || box.clientWidth || 320;
+      const height = 56;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const trackTop = 8;
+      const trackHeight = 22;
+      ctx.fillStyle = 'rgba(120, 130, 150, .16)';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(0, trackTop, width, trackHeight, 6);
+      else ctx.rect(0, trackTop, width, trackHeight);
+      ctx.fill();
+      // 存储卡按分钟存段，逐段画会变成一堆 2px 的细条；先把首尾相接的段并成一段
+      // 连续录像，时间轴才像官方那样是一整条一条的色块。蓝色底条忽略侦测标记，
+      // 移动侦测再把橙色细条盖在底条上，避免一分钟一格把底条切成碎条。
+      const runs = [];
+      const events = [];
+      for (const clip of dayClips(this.clipDay)) {
+        const end = clip.start + Math.max(1, clip.duration || 60);
+        const last = runs[runs.length - 1];
+        if (last && clip.start - last.end <= 8) {
+          last.end = Math.max(last.end, end);
+        } else {
+          runs.push({ start: clip.start, end });
+        }
+        if (!clip.event) continue;
+        const tail = events[events.length - 1];
+        if (tail && clip.start - tail.end <= 8) tail.end = Math.max(tail.end, end);
+        else events.push({ start: clip.start, end });
       }
-      list.replaceChildren();
-      const rows = (days.get(key) || []).slice().sort((a, b) => b.start - a.start);
-      for (const clip of rows) {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = clip.event ? 'clip event' : 'clip';
-        const time = new Date(clip.start * 1000);
-        item.textContent = `${two(time.getHours())}:${two(time.getMinutes())} · ${Math.max(1, Math.round((clip.duration || 60) / 60))}分${clip.event ? ' · 移动' : ''}`;
-        item.addEventListener('click', (event) => {
-          event.stopPropagation();
-          for (const other of list.children) other.classList.remove('on');
-          item.classList.add('on');
-          void this.startPlayback(clip);
-        });
-        list.append(item);
+      for (const run of runs) {
+        const x = (run.start % 86400) / 86400 * width;
+        const w = Math.max(1.5, Math.min(width - x, (run.end - run.start) / 86400 * width));
+        ctx.fillStyle = '#3B7BF6';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, trackTop, w, trackHeight, 3);
+        else ctx.rect(x, trackTop, w, trackHeight);
+        ctx.fill();
+      }
+      // 移动侦测：24 小时轴上一分钟不到 0.3 像素，给个最小宽度才看得见。
+      for (const run of events) {
+        const x = (run.start % 86400) / 86400 * width;
+        const w = Math.max(1.5, Math.min(width - x, (run.end - run.start) / 86400 * width));
+        ctx.fillStyle = '#F5A524';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, trackTop, w, trackHeight, 1.5);
+        else ctx.rect(x, trackTop, w, trackHeight);
+        ctx.fill();
+      }
+      // 刻度：0/6/12/18/24 点，时间朝下，和官方回放轴一致。
+      ctx.fillStyle = 'rgba(140, 150, 168, .95)';
+      ctx.font = '10px -apple-system, "Noto Sans SC", sans-serif';
+      ctx.textBaseline = 'top';
+      for (let hour = 0; hour <= 24; hour += 6) {
+        const x = hour / 24 * width;
+        ctx.fillRect(Math.min(width - 1, x), trackTop + trackHeight, 1, 4);
+        const text = `${hour}`.padStart(2, '0');
+        const textWidth = ctx.measureText(text).width;
+        const left = Math.min(width - textWidth, Math.max(0, x - textWidth / 2));
+        ctx.fillText(text, left, trackTop + trackHeight + 7);
       }
     };
-    keys.forEach((key) => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'clip-day';
-      chip.dataset.day = key;
-      const older = new Date(`${key}T00:00:00`).getTime() < sevenDaysAgo;
-      chip.classList.toggle('older', older);
-      if (older) chip.classList.add('hidden');
-      chip.textContent = `${key.slice(5)} · ${days.get(key).length}段`;
-      chip.addEventListener('click', (event) => {
-        event.stopPropagation();
-        paintDay(key);
-      });
-      dayRow.append(chip);
+
+    const dayStartSeconds = () => Math.floor(new Date(`${this.clipDay}T00:00:00`).getTime() / 1000);
+    const seekAt = (clientX) => {
+      const rect = timeline.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const target = dayStartSeconds() + Math.round(ratio * 86400);
+      marker.classList.remove('hidden');
+      marker.style.left = `${ratio * 100}%`;
+      const rows = dayClips(this.clipDay);
+      if (!rows.length) return;
+      // 找覆盖这一刻的段；点在没有录像的空档时退到最近的前一段。
+      let pick = rows[0];
+      for (const clip of rows) {
+        if (clip.start <= target) pick = clip;
+      }
+      const offset = Math.max(0, Math.min(Math.max(1, pick.duration || 60) - 1, target - pick.start));
+      void this.startPlayback(pick, offset);
+    };
+    timeline.addEventListener('click', (event) => {
+      event.stopPropagation();
+      seekAt(event.clientX);
     });
+
+    // 片段网格：每张卡一个时段，播过的段会把封面缓存下来直接显示。
+    const scroll = document.createElement('div');
+    scroll.className = 'pb-scroll';
+    const grid = document.createElement('div');
+    grid.className = 'pb-grid';
+    const empty = document.createElement('p');
+    empty.className = 'pb-empty';
+    empty.textContent = '这一天没有录像';
     const more = document.createElement('button');
     more.type = 'button';
-    more.className = 'clip-more';
-    const updateMore = () => {
-      more.textContent = daysExpanded ? '收起更早日期' : `展开更早日期（${olderKeys.length}天）`;
-      more.classList.toggle('on', daysExpanded);
-    };
+    more.className = 'pb-more';
+    more.textContent = '显示更多片段';
     more.addEventListener('click', (event) => {
       event.stopPropagation();
-      daysExpanded = !daysExpanded;
-      for (const chip of dayRow.children) {
-        chip.classList.toggle('hidden', chip.classList.contains('older') && !daysExpanded);
-      }
-      updateMore();
+      this.clipShown = (this.clipShown || 0) + 60;
+      renderGrid();
     });
-    if (!olderKeys.length) more.classList.add('hidden');
-    updateMore();
-    if (keys.length) paintDay(keys[0]);
-    box.append(head, dayRow, more, list);
+    const renderGrid = () => {
+      const rows = dayClips(this.clipDay).slice().sort((a, b) => b.start - a.start);
+      grid.replaceChildren();
+      empty.classList.toggle('hidden', rows.length > 0);
+      const shown = this.clipShown || 60;
+      for (const clip of rows.slice(0, shown)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'pb-card';
+        const key = thumbKey(this.device.did, this.lens, clip.start);
+        const thumb = document.createElement('span');
+        thumb.className = clip.event ? 'pb-thumb event' : 'pb-thumb';
+        thumb.dataset.key = key;
+        const cached = thumbStore.get(key);
+        if (cached) {
+          const img = document.createElement('img');
+          img.src = cached;
+          img.alt = '';
+          thumb.append(img);
+        } else {
+          const hourglass = document.createElement('i');
+          hourglass.className = 'pb-glyph';
+          thumb.append(hourglass);
+        }
+        const bg = document.createElement('b');
+        bg.className = 'pb-bgtime';
+        bg.textContent = `${recentTimeLabel(clip.start)}`;
+        thumb.append(bg);
+        if (clip.event) {
+          const badge = document.createElement('u');
+          badge.className = 'pb-badge';
+          badge.textContent = '移动';
+          thumb.append(badge);
+        }
+        const meta = document.createElement('span');
+        meta.className = 'pb-meta';
+        const minutes = Math.max(1, Math.round((clip.duration || 60) / 60));
+        meta.textContent = `${clipRange(clip)} · ${minutes}分`;
+        card.append(thumb, meta);
+        card.addEventListener('click', (event) => {
+          event.stopPropagation();
+          for (const other of grid.children) other.classList.remove('on');
+          card.classList.add('on');
+          void this.startPlayback(clip, 0);
+        });
+        grid.append(card);
+      }
+      more.classList.toggle('hidden', rows.length <= shown);
+      scroll.scrollTop = 0;
+    };
+    this.paintClips = () => {
+      drawTimeline();
+      renderGrid();
+    };
+    scroll.append(grid, empty, more);
+    box.append(head, dayBar, timeline, scroll);
+    paintDay();
     box.classList.remove('hidden');
     this.root.classList.add('clips-open');
   }
 
-  async startPlayback(clip) {
+  /// 回放页里已经画好的封面按段刷新：抓到新的一帧就换掉占位块，不用整页重绘。
+  refreshClipThumbs() {
+    if (!this.clipsNode) return;
+    for (const node of this.clipsNode.querySelectorAll('.pb-thumb[data-key]')) {
+      const key = node.dataset.key;
+      const url = thumbStore.get(key);
+      if (!url || node.querySelector('img')) continue;
+      node.querySelector('.pb-glyph')?.remove();
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = '';
+      node.append(img);
+    }
+  }
+
+  /// 回放走 WebView/MSE 解码，画面就在 <video> 里，可以直接抓一帧当封面。
+  /// 只抓用户真的播过的那一小段，不给摄像头额外切流，避免反复重建播放器。
+  async captureClipThumbnail(clip) {
+    if (this.destroyed) return;
+    const key = thumbKey(this.device.did, this.lens, clip.start);
+    if (thumbStore.has(key)) return;
+    const video = this.video;
+    if (!video) return;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && !this.destroyed && this.playbackMode) {
+      if (video.readyState >= 2 && video.videoWidth > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (video.readyState < 2 || !video.videoWidth || video.videoHeight <= 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 270;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      // 等比裁切铺满 16:9 封面，4:3 的机型也不变形。
+      const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+      const width = video.videoWidth * scale;
+      const height = video.videoHeight * scale;
+      ctx.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      rememberThumb(key, canvas.toDataURL('image/jpeg', 0.6));
+      this.refreshClipThumbs();
+    } catch {
+      /* 抓帧失败就继续显示时段占位，不影响回放 */
+    }
+  }
+
+  async startPlayback(clip, offset = 0) {
     if (!this.playHook) return;
     // 点选录像后先清掉旧直播缓冲并切到回放状态；否则新录像分片到达前，
     // 界面会一直停在上一段直播最后一帧，看起来像“点了没反应”。
@@ -1028,11 +1372,11 @@ class Tile {
     // 先发命令前就销毁旧直播播放器；即使命令失败，也不会继续保留旧直播画面。
     this.rebuildPlayer(true);
     try {
-      await this.playHook(clip);
-      if (this.recNode) {
-        this.recNode.textContent = '直播';
-        this.recNode.classList.add('on');
-      }
+      await this.playHook(clip, offset);
+      // 画面出第一帧后抓一张当这段的封面，回放网格下次就能显示缩略图。
+      void this.captureClipThumbnail(clip);
+      this.setRecLabel('直播', '点一下回到实时画面');
+      this.recNode?.classList.add('on');
       // 面板保持打开：回放中可以直接点另一段换时间，不必先退出回放。
       this.clipsNode.classList.remove('hidden');
       window.clearTimeout(this.playbackRebuildTimer);
@@ -1075,7 +1419,7 @@ class Tile {
     theaterExitHook = () => {
       void this.exitTheater();
     };
-    if (this.fullNode) this.fullNode.textContent = '退出全屏';
+    this.fullNode?.classList.add('on');
     if (this.fillNode) this.fillNode.textContent = this.theaterFill === 'cover' ? '铺满' : '完整';
     void invoke('mobile_set_orientation', { landscape: true }).catch((error) => {
       flash(`横屏切换失败：${error?.message || error}`);
@@ -1108,7 +1452,7 @@ class Tile {
     window.__miHomeTheater = false;
     window.__miHomeExitTheater = undefined;
     theaterExitHook = undefined;
-    if (this.fullNode) this.fullNode.textContent = '全屏';
+    this.fullNode?.classList.remove('on');
     void invoke('mobile_set_orientation', { landscape: false }).catch(() => {});
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -1148,6 +1492,7 @@ class Tile {
     const next = this.qualities[(index + 1) % this.qualities.length];
     this.currentQualityId = next.id;
     if (this.hdNode) this.hdNode.textContent = next.label || next.id;
+    this.setQualityLabel(next.label || next.id);
     this.qualityHook(next.id);
   }
 
@@ -1629,7 +1974,7 @@ class Wall {
             did,
           })
         : Promise.resolve([]);
-    tile.playHook = (clip) =>
+    tile.playHook = (clip, offset = 0) =>
       this.id
         ? invoke('mobile_playback', {
             homeId: this.homeId,
@@ -1638,6 +1983,7 @@ class Wall {
             did,
             start: clip.start,
             channel: clip.channel ?? 0,
+            offset,
           })
         : Promise.reject(new Error('未连接'));
     tile.liveHook = () =>
