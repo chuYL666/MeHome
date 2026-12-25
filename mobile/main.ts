@@ -45,20 +45,24 @@ const screens = {
   login: el('login'),
   wall: el('wall'),
   dash: el('dash'),
+  heater: el('heater'),
   empty: el('empty'),
 };
+let haierScreenVisible = false;
 
 function show(name) {
   for (const key of Object.keys(screens)) {
     screens[key].classList.toggle('hidden', key !== name);
   }
-  // 登录页/空态不显示主导航，只有进入监控或看板后才出现。
+  // 登录页/空态不显示主导航，只有进入监控、看板或热水器后才出现。
   const tabs = el('tabs');
-  if (tabs) tabs.classList.toggle('hidden', name !== 'wall' && name !== 'dash');
-  const wallTab = el('tab-wall');
-  const dashTab = el('tab-dash');
-  if (wallTab) wallTab.classList.toggle('is-active', name === 'wall');
-  if (dashTab) dashTab.classList.toggle('is-active', name === 'dash');
+  const tabbed = name === 'wall' || name === 'dash' || name === 'heater';
+  if (tabs) tabs.classList.toggle('hidden', !tabbed);
+  for (const key of ['wall', 'dash', 'heater']) {
+    const tab = el(`tab-${key}`);
+    if (tab) tab.classList.toggle('is-active', name === key);
+  }
+  haierScreenVisible = name === 'heater';
 }
 
 // 监控墙分屏档位：4 / 9 / 16 / 25 / 36，排布与桌面端一致。
@@ -3384,6 +3388,322 @@ el('panel-close').addEventListener('click', closePanel);
 el('panel').addEventListener('click', (event) => {
   if (event.target === el('panel')) closePanel();
 });
+
+/* ---------- 海尔热水器：只看当前温度和开关机，登录海尔智家账号 ---------- */
+let haierSnapshot = null;
+let haierLoading = false;
+let haierLoadAgain = false;
+let haierBusy = false;
+let haierError = '';
+let haierEventTimer = 0;
+
+function haierErrorMessage(error) {
+  if (error && typeof error === 'object' && 'message' in error) return String(error.message);
+  return String(error ?? '操作失败');
+}
+
+function haierSwitchOn(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  return ['true', '1', 'on'].includes(String(value ?? '').trim().toLowerCase());
+}
+
+function haierAttrKey(attribute) {
+  return `${attribute?.name || ''} ${attribute?.desc || ''}`.toLowerCase();
+}
+
+function haierAttrWritable(attribute) {
+  return !!attribute?.writable && attribute?.kind !== 'sensor';
+}
+
+function haierPowerAttribute(device) {
+  const attrs = (Array.isArray(device?.attributes) ? device.attributes : []).filter(attribute => attribute?.kind === 'switch');
+  return attrs.find(attribute => /电源|开关|power/i.test(haierAttrKey(attribute))) || attrs[0];
+}
+
+function haierCurrentTemperature(attributes) {
+  const attrs = Array.isArray(attributes) ? attributes : [];
+  const isTemp = attribute => /温度|水温|temp/.test(haierAttrKey(attribute));
+  const isSchedule = attribute => /预约|定时|设定时间|schedule|timer/.test(haierAttrKey(attribute));
+  return attrs.find(attribute => !haierAttrWritable(attribute) && isTemp(attribute) && !isSchedule(attribute) && /当前|水温/.test(haierAttrKey(attribute)))
+    || attrs.find(attribute => !haierAttrWritable(attribute) && isTemp(attribute) && !isSchedule(attribute) && /当前温度|当前水温/.test(String(attribute?.desc || '')))
+    || attrs.find(attribute => (attribute?.kind === 'sensor' || attribute?.kind === 'other') && !attribute?.writable && isTemp(attribute) && !isSchedule(attribute));
+}
+
+function haierHeaters(snapshot) {
+  const all = Array.isArray(snapshot?.devices) ? snapshot.devices : [];
+  const isHeaterName = device => /热水器|电热|water.?heater/i.test(`${device?.name || ''} ${device?.productName || ''} ${device?.productCode || ''} ${device?.deviceType || ''}`);
+  const named = all.filter(isHeaterName);
+  if (named.length) return named;
+  // 命名里没带「热水器」时按有没有温度读数兜底，避免账号里设备命名差异导致整页空白。
+  const withTemp = all.filter(device => !!haierCurrentTemperature(device?.attributes));
+  return withTemp.length ? withTemp : all;
+}
+
+function renderHeaterDevice(device, connected) {
+  const attrs = Array.isArray(device?.attributes) ? device.attributes : [];
+  const power = haierPowerAttribute(device);
+  const current = haierCurrentTemperature(attrs);
+  const online = !!device?.online;
+  const on = power ? haierSwitchOn(power.value) : false;
+  const raw = current ? Number(current.value) : NaN;
+  const hasTemp = !!current && Number.isFinite(raw);
+
+  const card = document.createElement('article');
+  card.className = `heater-card heater-device${online ? '' : ' is-offline'}${on ? ' is-on' : ''}`;
+
+  const head = document.createElement('div');
+  head.className = 'heater-device-head';
+  const titles = document.createElement('div');
+  titles.className = 'heater-device-titles';
+  const name = document.createElement('h2');
+  name.textContent = device?.name || '海尔热水器';
+  const model = document.createElement('p');
+  model.className = 'supporting';
+  model.textContent = device?.productName || device?.productCode || '海尔智家';
+  titles.append(name, model);
+  const badge = document.createElement('span');
+  badge.className = `heater-badge${online ? ' is-online' : ''}`;
+  badge.textContent = online ? '在线' : '离线';
+  head.append(titles, badge);
+
+  const temp = document.createElement('div');
+  temp.className = 'heater-temp';
+  const value = document.createElement('strong');
+  value.textContent = hasTemp ? String(Math.round(raw)) : '--';
+  const unit = document.createElement('span');
+  unit.className = 'heater-temp-unit';
+  unit.textContent = '℃';
+  temp.append(value, unit);
+  const tempLabel = document.createElement('p');
+  tempLabel.className = 'heater-temp-label';
+  tempLabel.textContent = hasTemp ? (current.desc || '当前温度') : '暂无温度';
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = `heater-power${on ? ' is-on' : ''}`;
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(on));
+  let hint = '点按开关机';
+  if (!online) hint = '设备离线';
+  else if (!power) hint = '不支持开关机';
+  else if (!connected) hint = '海尔网关未连接';
+  else if (haierBusy) hint = '正在下发…';
+  toggle.disabled = !online || !power || !connected || haierBusy;
+  const dot = document.createElement('span');
+  dot.className = 'heater-power-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.className = 'heater-power-text';
+  const state = document.createElement('strong');
+  state.textContent = on ? '已开机' : '已关机';
+  const small = document.createElement('small');
+  small.textContent = hint;
+  text.append(state, small);
+  toggle.append(dot, text);
+  if (power) {
+    toggle.addEventListener('click', () => {
+      void controlHaier(device.id, { [power.name]: !on });
+    });
+  }
+
+  card.append(head, temp, tempLabel, toggle);
+  return card;
+}
+
+function renderHeater() {
+  const loading = haierSnapshot === null;
+  const loggedIn = !!haierSnapshot?.loggedIn;
+  const loadingNode = el('heater-loading');
+  const login = el('heater-login');
+  const view = el('heater-view');
+  const refresh = el('heater-refresh');
+  const logout = el('heater-logout');
+  if (loadingNode) loadingNode.classList.toggle('hidden', !loading);
+  if (login) login.classList.toggle('hidden', loading || loggedIn);
+  if (view) view.classList.toggle('hidden', loading || !loggedIn);
+  if (refresh) {
+    refresh.classList.toggle('hidden', loading || !loggedIn);
+    refresh.disabled = haierBusy;
+  }
+  if (logout) {
+    logout.classList.toggle('hidden', loading || !loggedIn);
+    logout.disabled = haierBusy;
+  }
+  if (loading || !loggedIn) return;
+
+  const notice = el('heater-notice');
+  const message = haierError || haierSnapshot?.error || '';
+  if (notice) {
+    notice.textContent = message;
+    notice.classList.toggle('hidden', !message);
+  }
+  const account = el('heater-account');
+  if (account) {
+    const who = haierSnapshot?.phone ? `账号 ${haierSnapshot.phone}` : '已登录';
+    account.textContent = `${who} · ${haierSnapshot?.connected ? '网关已连接' : '正在连接网关…'}`;
+  }
+  const host = el('heater-devices');
+  if (!host) return;
+  const devices = haierHeaters(haierSnapshot);
+  host.replaceChildren();
+  if (!devices.length) {
+    const empty = document.createElement('p');
+    empty.className = 'heater-empty';
+    empty.textContent = haierSnapshot?.connected ? '这个海尔账号下还没有热水器设备。' : '正在读取海尔热水器…';
+    host.append(empty);
+    return;
+  }
+  for (const device of devices) host.append(renderHeaterDevice(device, !!haierSnapshot?.connected));
+}
+
+async function loadHaierSnapshot() {
+  if (haierLoading) {
+    haierLoadAgain = true;
+    return;
+  }
+  haierLoading = true;
+  try {
+    do {
+      haierLoadAgain = false;
+      try {
+        const next = await invoke('haier_snapshot');
+        if (next) {
+          haierSnapshot = next;
+          haierError = next.error || '';
+        }
+      } catch (error) {
+        if (!haierSnapshot) haierError = haierErrorMessage(error);
+      }
+    } while (haierLoadAgain);
+  } finally {
+    haierLoading = false;
+    if (haierScreenVisible) renderHeater();
+  }
+}
+
+async function refreshHaier(manual = false) {
+  if (haierBusy) return;
+  if (!haierSnapshot?.loggedIn) {
+    await loadHaierSnapshot();
+    return;
+  }
+  haierBusy = true;
+  haierError = '';
+  if (manual && haierScreenVisible) renderHeater();
+  try {
+    const next = await invoke('haier_refresh');
+    if (next) {
+      haierSnapshot = next;
+      haierError = next.error || '';
+    }
+  } catch (error) {
+    haierError = haierErrorMessage(error);
+  } finally {
+    haierBusy = false;
+    if (haierScreenVisible) renderHeater();
+  }
+}
+
+async function controlHaier(deviceId, values) {
+  if (haierBusy) return;
+  haierBusy = true;
+  haierError = '';
+  if (haierScreenVisible) renderHeater();
+  try {
+    await invoke('haier_set', { deviceId, values });
+    // 网关下发后稍等一下再拉一次快照，让界面拿到设备确认后的状态。
+    await new Promise(resolve => setTimeout(resolve, 700));
+    const next = await invoke('haier_refresh');
+    if (next) {
+      haierSnapshot = next;
+      haierError = next.error || '';
+    }
+  } catch (error) {
+    haierError = haierErrorMessage(error);
+  } finally {
+    haierBusy = false;
+    if (haierScreenVisible) renderHeater();
+  }
+}
+
+async function doHaierLogin() {
+  if (haierBusy) return;
+  const phoneInput = el('haier-phone');
+  const passwordInput = el('haier-password');
+  const phone = String(phoneInput?.value || '').trim();
+  const password = String(passwordInput?.value || '');
+  const status = el('haier-login-status');
+  const button = el('haier-login-btn');
+  if (!phone || !password) {
+    if (status) status.textContent = '请输入海尔账号手机号和密码。';
+    return;
+  }
+  haierBusy = true;
+  haierError = '';
+  if (button) button.disabled = true;
+  if (status) status.textContent = '正在登录海尔智家…';
+  try {
+    const next = await invoke('haier_login', { phone, password });
+    if (next) {
+      haierSnapshot = next;
+      haierError = next.error || '';
+    }
+    if (passwordInput) passwordInput.value = '';
+    if (status) status.textContent = '';
+  } catch (error) {
+    if (status) status.textContent = `登录失败：${haierErrorMessage(error)}`;
+  } finally {
+    haierBusy = false;
+    if (button) button.disabled = false;
+    if (haierScreenVisible) renderHeater();
+  }
+}
+
+async function doHaierLogout() {
+  if (haierBusy) return;
+  haierBusy = true;
+  if (haierScreenVisible) renderHeater();
+  try {
+    const next = await invoke('haier_logout');
+    if (next) haierSnapshot = next;
+    haierError = '';
+    const status = el('haier-login-status');
+    if (status) status.textContent = '';
+  } catch (error) {
+    haierError = haierErrorMessage(error);
+  } finally {
+    haierBusy = false;
+    if (haierScreenVisible) renderHeater();
+  }
+}
+
+async function openHeater() {
+  if (haierScreenVisible) renderHeater();
+  await loadHaierSnapshot();
+  if (haierSnapshot?.loggedIn) void refreshHaier(false);
+}
+
+el('tab-heater').addEventListener('click', () => {
+  show('heater');
+  void openHeater();
+});
+el('heater-refresh').addEventListener('click', () => void refreshHaier(true));
+el('heater-logout').addEventListener('click', () => void doHaierLogout());
+el('haier-login-btn').addEventListener('click', () => void doHaierLogin());
+el('haier-password').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    void doHaierLogin();
+  }
+});
+void listen('haier-changed', () => {
+  if (!haierScreenVisible) return;
+  window.clearTimeout(haierEventTimer);
+  haierEventTimer = window.setTimeout(() => {
+    if (haierScreenVisible && !haierBusy) void loadHaierSnapshot();
+  }, 250);
+}).catch(() => {});
 
 el('tab-wall').addEventListener('click', () => show('wall'));
 el('tab-dash').addEventListener('click', () => {

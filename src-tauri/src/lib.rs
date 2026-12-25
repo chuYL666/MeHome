@@ -4,6 +4,8 @@ pub mod airer;
 #[cfg(feature = "desktop")]
 mod app_runtime;
 pub mod app_settings;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod haier;
 #[cfg(feature = "desktop")]
 pub mod app_update;
 pub mod auth;

@@ -75,6 +75,7 @@
     <nav id="tabs" class="tabs hidden" aria-label="主导航">
       <button id="tab-wall" class="tab is-active" type="button">监控</button>
       <button id="tab-dash" class="tab" type="button">看板</button>
+      <button id="tab-heater" class="tab" type="button">热水器</button>
     </nav>
 
     <div id="dash" class="screen hidden">
@@ -93,6 +94,49 @@
       <main class="dash-main">
         <p class="dash-hint">点卡片查看该类设备清单</p>
         <div id="dash-overview" class="dash-overview"></div>
+      </main>
+    </div>
+
+    <div id="heater" class="screen hidden">
+      <header class="top-bar">
+        <div class="top-row">
+          <h1>海尔热水器</h1>
+          <div class="bar-actions">
+            <button id="heater-refresh" class="icon-button hidden" type="button" aria-label="刷新热水器状态" title="刷新">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+            </button>
+            <button id="heater-logout" class="icon-button hidden" type="button" aria-label="退出海尔账号" title="退出海尔账号">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h9"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+      <main id="heater-main" class="heater-main">
+        <section id="heater-loading" class="heater-loading">
+          <div class="spinner" aria-hidden="true"></div>
+          <p class="supporting">正在读取海尔账号…</p>
+        </section>
+        <section id="heater-login" class="heater-login hidden" aria-labelledby="heater-login-title">
+          <div class="heater-login-head">
+            <span class="heater-login-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="4"/><path d="M12 7v6"/><circle cx="12" cy="16" r="1.4"/><path d="M4 9h3M4 15h3M17 9h3M17 15h3"/></svg>
+            </span>
+            <div>
+              <h2 id="heater-login-title">登录海尔智家</h2>
+              <p class="supporting">登录后可查看热水器温度和开关机</p>
+            </div>
+          </div>
+          <input id="haier-phone" class="field" type="tel" inputmode="tel" autocomplete="username" placeholder="海尔账号手机号" />
+          <input id="haier-password" class="field" type="password" autocomplete="current-password" placeholder="海尔智家登录密码" />
+          <p id="haier-login-status" class="status"></p>
+          <button id="haier-login-btn" class="filled" type="button">登录</button>
+          <p class="heater-login-tip">登录状态会保存在本机，下次打开不用重复登录。</p>
+        </section>
+        <section id="heater-view" class="hidden" aria-label="热水器状态">
+          <div id="heater-notice" class="notice hidden" role="status"></div>
+          <p id="heater-account" class="heater-account"></p>
+          <div id="heater-devices" class="heater-devices"></div>
+        </section>
       </main>
     </div>
 

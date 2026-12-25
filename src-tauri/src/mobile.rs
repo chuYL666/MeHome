@@ -1972,6 +1972,7 @@ pub fn run() {
             #[cfg(target_os = "android")]
             boot_log("[RUST] setup 开始");
             if let Ok(dir) = app.path().app_data_dir() {
+                crate::haier::set_data_dir(dir.clone());
                 #[cfg(target_os = "android")]
                 {
                     crate::secret_store::install(dir);
@@ -1981,6 +1982,7 @@ pub fn run() {
             }
             app.manage(MobileState::new().expect("初始化移动端状态失败"));
             cleanup_stale_updates(&app.handle());
+            crate::haier::install(&app.handle());
             #[cfg(target_os = "android")]
             boot_log("[RUST] setup 完成");
             Ok(())
@@ -2022,7 +2024,12 @@ pub fn run() {
             mobile_audio_call,
             mobile_monitor_retry,
             mobile_monitor_stop,
-            mobile_monitor_log
+            mobile_monitor_log,
+            crate::haier::haier_snapshot,
+            crate::haier::haier_login,
+            crate::haier::haier_logout,
+            crate::haier::haier_refresh,
+            crate::haier::haier_set
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");
