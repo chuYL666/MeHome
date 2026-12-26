@@ -10,6 +10,7 @@ import { MicrophoneConditioning } from '../src/microphone-conditioning';
 import { isAir, isLight, isPlug, isCurtain, overviewCounts } from '../src/device-categories';
 import { deviceChoiceLabel, devicePropertyLabel, deviceServiceLabel, deviceUnit } from '../src/device-labels';
 import { monitorPresets, monitorPresetGrid } from '../src/monitor-layout';
+import { haierHeaters, renderHeaterCard } from '../src/haier-heater';
 
 declare const __APP_VERSION__: string;
 
@@ -3402,113 +3403,12 @@ function haierErrorMessage(error) {
   return String(error ?? '操作失败');
 }
 
-function haierSwitchOn(value) {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value !== 0;
-  return ['true', '1', 'on'].includes(String(value ?? '').trim().toLowerCase());
-}
-
-function haierAttrKey(attribute) {
-  return `${attribute?.name || ''} ${attribute?.desc || ''}`.toLowerCase();
-}
-
-function haierAttrWritable(attribute) {
-  return !!attribute?.writable && attribute?.kind !== 'sensor';
-}
-
-function haierPowerAttribute(device) {
-  const attrs = (Array.isArray(device?.attributes) ? device.attributes : []).filter(attribute => attribute?.kind === 'switch');
-  return attrs.find(attribute => /电源|开关|power/i.test(haierAttrKey(attribute))) || attrs[0];
-}
-
-function haierCurrentTemperature(attributes) {
-  const attrs = Array.isArray(attributes) ? attributes : [];
-  const isTemp = attribute => /温度|水温|temp/.test(haierAttrKey(attribute));
-  const isSchedule = attribute => /预约|定时|设定时间|schedule|timer/.test(haierAttrKey(attribute));
-  return attrs.find(attribute => !haierAttrWritable(attribute) && isTemp(attribute) && !isSchedule(attribute) && /当前|水温/.test(haierAttrKey(attribute)))
-    || attrs.find(attribute => !haierAttrWritable(attribute) && isTemp(attribute) && !isSchedule(attribute) && /当前温度|当前水温/.test(String(attribute?.desc || '')))
-    || attrs.find(attribute => (attribute?.kind === 'sensor' || attribute?.kind === 'other') && !attribute?.writable && isTemp(attribute) && !isSchedule(attribute));
-}
-
-function haierHeaters(snapshot) {
-  const all = Array.isArray(snapshot?.devices) ? snapshot.devices : [];
-  const isHeaterName = device => /热水器|电热|water.?heater/i.test(`${device?.name || ''} ${device?.productName || ''} ${device?.productCode || ''} ${device?.deviceType || ''}`);
-  const named = all.filter(isHeaterName);
-  if (named.length) return named;
-  // 命名里没带「热水器」时按有没有温度读数兜底，避免账号里设备命名差异导致整页空白。
-  const withTemp = all.filter(device => !!haierCurrentTemperature(device?.attributes));
-  return withTemp.length ? withTemp : all;
-}
-
 function renderHeaterDevice(device, connected) {
-  const attrs = Array.isArray(device?.attributes) ? device.attributes : [];
-  const power = haierPowerAttribute(device);
-  const current = haierCurrentTemperature(attrs);
-  const online = !!device?.online;
-  const on = power ? haierSwitchOn(power.value) : false;
-  const raw = current ? Number(current.value) : NaN;
-  const hasTemp = !!current && Number.isFinite(raw);
-
-  const card = document.createElement('article');
-  card.className = `heater-card heater-device${online ? '' : ' is-offline'}${on ? ' is-on' : ''}`;
-
-  const head = document.createElement('div');
-  head.className = 'heater-device-head';
-  const titles = document.createElement('div');
-  titles.className = 'heater-device-titles';
-  const name = document.createElement('h2');
-  name.textContent = device?.name || '海尔热水器';
-  const model = document.createElement('p');
-  model.className = 'supporting';
-  model.textContent = device?.productName || device?.productCode || '海尔智家';
-  titles.append(name, model);
-  const badge = document.createElement('span');
-  badge.className = `heater-badge${online ? ' is-online' : ''}`;
-  badge.textContent = online ? '在线' : '离线';
-  head.append(titles, badge);
-
-  const temp = document.createElement('div');
-  temp.className = 'heater-temp';
-  const value = document.createElement('strong');
-  value.textContent = hasTemp ? String(Math.round(raw)) : '--';
-  const unit = document.createElement('span');
-  unit.className = 'heater-temp-unit';
-  unit.textContent = '℃';
-  temp.append(value, unit);
-  const tempLabel = document.createElement('p');
-  tempLabel.className = 'heater-temp-label';
-  tempLabel.textContent = hasTemp ? (current.desc || '当前温度') : '暂无温度';
-
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = `heater-power${on ? ' is-on' : ''}`;
-  toggle.setAttribute('role', 'switch');
-  toggle.setAttribute('aria-checked', String(on));
-  let hint = '点按开关机';
-  if (!online) hint = '设备离线';
-  else if (!power) hint = '不支持开关机';
-  else if (!connected) hint = '海尔网关未连接';
-  else if (haierBusy) hint = '正在下发…';
-  toggle.disabled = !online || !power || !connected || haierBusy;
-  const dot = document.createElement('span');
-  dot.className = 'heater-power-dot';
-  dot.setAttribute('aria-hidden', 'true');
-  const text = document.createElement('span');
-  text.className = 'heater-power-text';
-  const state = document.createElement('strong');
-  state.textContent = on ? '已开机' : '已关机';
-  const small = document.createElement('small');
-  small.textContent = hint;
-  text.append(state, small);
-  toggle.append(dot, text);
-  if (power) {
-    toggle.addEventListener('click', () => {
-      void controlHaier(device.id, { [power.name]: !on });
-    });
-  }
-
-  card.append(head, temp, tempLabel, toggle);
-  return card;
+  return renderHeaterCard(device, {
+    connected,
+    busy: haierBusy,
+    onToggle: (deviceId, powerName, nextOn) => { void controlHaier(deviceId, { [powerName]: nextOn }); },
+  });
 }
 
 function renderHeater() {

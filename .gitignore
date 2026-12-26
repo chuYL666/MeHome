@@ -39,6 +39,7 @@ app-settings-v1.json
 
 # 移动端前端产物与签名密钥（密钥不入库，本地保留）
 dist-mobile/
+dist-mobile-preview/
 keystore/
 src-tauri/tauri.desktop.conf.json
 
