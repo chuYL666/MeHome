@@ -46,6 +46,71 @@
 button.dashboard-chip { cursor:pointer; font:inherit; text-align:left; color:inherit; }
 button.dashboard-chip:hover { border-color:var(--accent,#7aa7ff); }
 button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
+
+/* 概览 5 张卡片的「聚光追踪」：蓝紫光斑滑到当前卡片，光锥随速度拖尾，顶部指示条伸缩回弹。 */
+.dashboard-overview { position:relative; isolation:isolate; margin-top:4px; }
+.dashboard-overview-spotlight { position:absolute; inset:0; z-index:2; pointer-events:none; }
+.dashboard-overview-beam,
+.dashboard-overview-pool,
+.dashboard-overview-bar { position:absolute; pointer-events:none; will-change:transform,opacity,width,left; }
+.dashboard-overview-beam {
+  left:var(--spot-end,var(--spot-x,0px)); top:-4px; width:calc(var(--spot-w,140px) * .82); height:calc(100% + 8px);
+  transform:translateX(-50%);
+  clip-path:polygon(35% 0, 65% 0, 100% 100%, 0 100%);
+  background:linear-gradient(180deg, rgb(96 116 255 / 42%), rgb(100 120 255 / 17%) 55%, rgb(105 125 255 / 0%));
+  opacity:calc(.55 + var(--spot-flow,0) * .45);
+}
+.dashboard-overview-pool {
+  left:var(--spot-x,0px); top:50%; width:var(--spot-w,140px); height:calc(100% + 10px);
+  transform:translate(-50%,-50%) scale(calc(1 + var(--spot-flow,0) * .05));
+  border-radius:18px;
+  background:radial-gradient(55% 75% at 50% 50%, rgb(98 120 255 / 38%), rgb(102 122 255 / 16%) 56%, rgb(108 128 255 / 0%) 80%);
+  filter:blur(1px);
+}
+.dashboard-overview-bar {
+  left:var(--spot-x,0px); top:-6px; width:var(--spot-bar,80px); height:3px;
+  transform:translateX(-50%); border-radius:999px;
+  background:linear-gradient(90deg, #8fa2ff, #f4f6ff 50%, #8fa2ff);
+  box-shadow:0 0 10px rgb(86 110 255 / .72), 0 0 2px #fff;
+}
+button.dashboard-chip { position:relative; transition:border-color .18s ease, box-shadow .22s ease, background-color .22s ease; }
+button.dashboard-chip.is-selected {
+  border-color:#8f9dff;
+  background:linear-gradient(180deg, #fff, #f3f5ff) padding-box;
+  box-shadow:0 6px 16px rgb(104 121 255 / .22), inset 0 0 0 1px rgb(160 172 255 / .35);
+}
+button.dashboard-chip.is-selected .dashboard-chip-label,
+button.dashboard-chip.is-selected .dashboard-chip-extra { color:#6775ab; }
+button.dashboard-chip.is-selected strong { color:#20263d; }
+button.dashboard-chip.is-picked { animation:dashboard-chip-spotlight-pop .46s cubic-bezier(.22,1.2,.36,1); }
+@keyframes dashboard-chip-spotlight-pop {
+  0% { transform:translateY(0) scale(1); }
+  36% { transform:translateY(-3px) scale(1.035); }
+  70% { transform:translateY(0) scale(.995); }
+  100% { transform:translateY(0) scale(1); }
+}
+:root[data-theme="dark"] .dashboard-overview-beam {
+  background:linear-gradient(180deg, rgb(183 186 255 / 48%), rgb(150 164 255 / 18%) 55%, rgb(145 155 255 / 0%));
+}
+:root[data-theme="dark"] .dashboard-overview-pool {
+  background:radial-gradient(55% 75% at 50% 50%, rgb(160 170 255 / 40%), rgb(140 155 255 / 16%) 55%, rgb(130 145 255 / 0%) 78%);
+}
+:root[data-theme="dark"] .dashboard-overview-bar {
+  background:linear-gradient(90deg, #b7baff, #eef2ff 50%, #b7baff);
+  box-shadow:0 0 12px rgb(157 170 255 / .95), 0 0 2px #e4ecff;
+}
+:root[data-theme="dark"] button.dashboard-chip.is-selected {
+  border-color:#8f9cff;
+  background:linear-gradient(180deg, #2b2f3e, #232735);
+  box-shadow:0 8px 20px rgb(10 12 24 / .45), 0 0 16px rgb(128 143 255 / .28), inset 0 0 0 1px rgb(160 172 255 / .22);
+}
+:root[data-theme="dark"] button.dashboard-chip.is-selected .dashboard-chip-label,
+:root[data-theme="dark"] button.dashboard-chip.is-selected .dashboard-chip-extra { color:#c3cbf2; }
+:root[data-theme="dark"] button.dashboard-chip.is-selected strong { color:#fff; }
+@media (prefers-reduced-motion:reduce) {
+  button.dashboard-chip { transition:none; }
+  button.dashboard-chip.is-picked { animation:none; }
+}
 /* 概览数字的悬停提示：深色气泡 + 小尖角，比系统 title 的方框贴近卡片观感。 */
 .dashboard-chip-tip {
   position:fixed; z-index:70; max-width:260px;

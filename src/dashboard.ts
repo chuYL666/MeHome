@@ -11,6 +11,7 @@ import {applianceAlertSupported,type ApplianceAlertSwitches} from './appliance-a
 import {gridCard} from './ui/grid-card';
 import {sparkline} from './ui/sparkline';
 import type {UtilityState} from './grid';
+import {attachOverviewSpotlight} from './ui/overview-spotlight';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -650,7 +651,11 @@ let sheet:HTMLElement|undefined;
 /** 当前开着的清单标题：设备列表刷新后据此把清单换成新数据（在线/离线要跟着变）。 */
 let openSheetTitle:string|undefined;
 /** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
-export function closeDeviceSheet():void{sheet?.remove();sheet=undefined;openSheetTitle=undefined;}
+export function closeDeviceSheet():void{
+ const hadSheet=!!sheet;
+ sheet?.remove();sheet=undefined;openSheetTitle=undefined;
+ if(hadSheet)document.dispatchEvent(new Event('dashboard:sheet-closed'));
+}
 
 interface DeviceSheetOptions{
  onOpen?:(did:string)=>void;
@@ -1058,6 +1063,9 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   chip('监控',String(monitorsOn.length),'台工作中',model.alertDevices??model.monitors,'category',false,true),
  );
  section.append(overview);
+ // 五张概览卡片：点开设备清单时，蓝紫聚光从旧卡片滑到新卡片，顶部指示条跟着拉长回弹。
+ if(openSheetTitle)overview.querySelector<HTMLButtonElement>(`[data-focus-key="dashboard-chip-${openSheetTitle}"]`)?.classList.add('is-selected');
+ attachOverviewSpotlight(overview,'button.dashboard-chip');
  // 清单开着的时候，设备列表一刷新就按新数据重开一次：摄像头掉线了，
  // 清单不能还写着「在线」。滚动位置保留，用户看不出换过。
  if(openSheetTitle){

@@ -1,0 +1,119 @@
+/* 顶栏图标「翻面选中」：深色 / 浅色主题各一套暖金瓷砖与光晕。 */
+.desktop-framed {
+  --titlebar-tile-top: #fff2c9;
+  --titlebar-tile-bottom: #f4ca69;
+  --titlebar-tile-border: rgb(190 133 28 / .72);
+  --titlebar-tile-shadow: rgb(122 82 10 / .28);
+  --titlebar-tile-ink: #3a2b0c;
+  --titlebar-halo-strong: rgb(255 183 54 / .66);
+  --titlebar-halo-soft: rgb(255 202 91 / .30);
+}
+:root[data-theme="dark"] .desktop-framed {
+  --titlebar-tile-top: #fff9e8;
+  --titlebar-tile-bottom: #efdcac;
+  --titlebar-tile-border: rgb(255 232 158 / .9);
+  --titlebar-tile-shadow: rgb(0 0 0 / .44);
+  --titlebar-tile-ink: #332c1f;
+  --titlebar-halo-strong: rgb(255 222 138 / .82);
+  --titlebar-halo-soft: rgb(255 190 34 / .32);
+}
+
+.desktop-window-actions .desktop-title-action,
+.desktop-window-actions .desktop-music-action {
+  position: relative;
+  isolation: isolate;
+}
+.desktop-window-actions .desktop-title-action > svg,
+.desktop-window-actions .desktop-music-action > svg {
+  position: relative;
+  z-index: 2;
+  transition: opacity .12s ease;
+}
+.desktop-window-actions .desktop-title-action.is-flipping > svg,
+.desktop-window-actions .desktop-music-action.is-flipping > svg { opacity: 0; }
+.desktop-window-actions .desktop-title-action > :is(.alert-inbox-badge, .notification-badge, .desktop-bell-badge),
+.desktop-window-actions .desktop-music-action > .music-notes { z-index: 3; }
+
+/* 选中瓷砖：用伪元素垫在图标下面，不改变按钮尺寸，切换时淡入淡出。 */
+.desktop-window-actions .desktop-title-action::before,
+.desktop-window-actions .desktop-music-action::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  z-index: 0;
+  border-radius: 9px;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--titlebar-tile-top), var(--titlebar-tile-bottom));
+  box-shadow:
+    0 2px 7px var(--titlebar-tile-shadow),
+    inset 0 1px 0 rgb(255 255 255 / .9),
+    inset 0 0 0 1px var(--titlebar-tile-border);
+  opacity: 0;
+  transform: scale(.76);
+  transition: opacity .2s ease, transform .28s cubic-bezier(.2, 1.45, .36, 1);
+}
+.desktop-window-actions .desktop-title-action.is-selected::before,
+.desktop-window-actions .desktop-music-action.is-selected::before {
+  opacity: 1;
+  transform: scale(1);
+}
+.desktop-window-actions .desktop-title-action.is-selected,
+.desktop-window-actions .desktop-music-action.is-selected {
+  color: var(--titlebar-tile-ink);
+}
+.desktop-window-actions .desktop-title-action.is-selected:hover,
+.desktop-window-actions .desktop-music-action.is-selected:hover {
+  background: transparent;
+}
+.desktop-window-actions .desktop-title-action.is-selected > svg,
+.desktop-window-actions .desktop-music-action.is-selected > svg {
+  animation: titlebar-tile-icon-land .42s cubic-bezier(.22, 1.4, .36, 1);
+}
+@keyframes titlebar-tile-icon-land {
+  0% { transform: scale(.9); }
+  55% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+/* 翻面动画层 */
+.titlebar-flip-halo {
+  position: absolute;
+  inset: 1px;
+  z-index: 1;
+  border-radius: 12px;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 54%, var(--titlebar-halo-strong), var(--titlebar-halo-soft) 44%, transparent 70%);
+  will-change: transform, opacity;
+}
+.titlebar-flip-stack {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  perspective: 240px;
+}
+.titlebar-flip-face {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+.titlebar-flip-face > svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+  overflow: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-window-actions .desktop-title-action::before,
+  .desktop-window-actions .desktop-music-action::before { transition: none; }
+  .desktop-window-actions .desktop-title-action.is-selected > svg,
+  .desktop-window-actions .desktop-music-action.is-selected > svg { animation: none; }
+}

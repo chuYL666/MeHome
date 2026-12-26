@@ -41,6 +41,7 @@ import {cameraOutlineIcon} from './ui/camera-outline-icons';
 import {cameraSoundIcon} from './ui/camera-sound-icons';
 import {attachCameraZoom,type CameraZoom} from './camera-zoom';
 import {showCameraMediaSaved,clearCameraMediaToast} from './ui/camera-media-toast';
+import {showToast} from './ui/toast';
 import {cameraTalkingStatus} from './ui/camera-talking-status';
 export {cameraPageEligible} from './camera-eligibility';
 export interface CameraPageData{panel?:DevicePanel;loading?:boolean;cached?:boolean;busy?:boolean;error?:string;power?:(property:Property,value:boolean)=>Promise<void>}
@@ -64,6 +65,7 @@ export class CameraPlayer{
  private recordingPending=0;private mediaGate=new CameraMediaGate();private primaryMediaKey?:string;private replayBuffer=new CameraReplayBuffer();private replayTimer?:ReturnType<typeof setInterval>;
  private frameClock=new CameraFrameClock();private lastRecordingPoint:CameraRecordingPoint={};
  private recordingBadge=element('div','camera-recording-status');private recordingSince=0;private recordingTimer?:ReturnType<typeof setInterval>;private savedRecordingId='';
+ private downloading=false;private downloadRestore?:{clip:CameraClip;offset:number;speed:number;paused:boolean};private downloadCompleting=false;
  private talkingBadge=cameraTalkingStatus();
  private auxiliary?:CameraAuxSnapshot;private auxiliaryBusy=false;private auxiliarySettling=false;
  private auxiliaryVersion=0;private qualityReturn?:HTMLButtonElement;
@@ -87,6 +89,7 @@ export class CameraPlayer{
  private zoom?:CameraZoom;
  private replayShot=tool('回看截图','camera',()=>{void this.snapshot();});private replaySound=tool('打开声音','volume-off',()=>{void this.toggleSound();});
  private replayRecord=tool('开始回看录像','video',()=>{void this.toggleRecord();});
+ private replayDownload=(()=>{const control=button('','camera-icon-button',()=>{void this.downloadReplay();});control.append(cameraOutlineIcon('download'));control.setAttribute('aria-description','下载当前回放');control.setAttribute('aria-label','下载当前回放');return control;})();
  private replayFullscreen=tool('回看全屏','fullscreen',()=>this.toggleLensFullscreen(this.viewport));
  private playbackRate=1;private rateButton=button('','camera-playback-rate',()=>{void this.cycleRate();});
  private playbackButton=button('回看','camera-playback-entry',()=>{void this.openPlayback();},'play');
@@ -136,9 +139,9 @@ export class CameraPlayer{
   this.zoomPanel.append(element('span','camera-zoom-title','变焦'),zoomStep(-0.5),this.zoomRange,this.zoomLabel,zoomStep(0.5));
   this.seek.hidden=true;
   const replayRecord=this.replayRecord;
-  this.replayShot.replaceChildren(cameraOutlineIcon('snapshot'));replayRecord.replaceChildren(cameraOutlineIcon('record'));
+  this.replayShot.replaceChildren(cameraOutlineIcon('snapshot'));this.replayDownload.replaceChildren(cameraOutlineIcon('download'));replayRecord.replaceChildren(cameraOutlineIcon('record'));
   const rate=this.rateButton;this.renderRate();
-  this.renderPlaybackToggle();this.viewport.append(this.playbackPause,cameraReplayTimeline(this.seek,this.replayShot,replayRecord,rate,this.replaySound,this.replayFullscreen));
+  this.renderPlaybackToggle();this.viewport.append(this.playbackPause,cameraReplayTimeline(this.seek,this.replayShot,this.replayDownload,replayRecord,rate,this.replaySound,this.replayFullscreen));
   this.viewport.append(this.cloudControls.root,this.cloudControls.top);
   this.qualityHost=page;page.append(element('header','device-page-header',backButton,this.headerTitle),element('div','device-page-scroll device-controls-region',element('div','camera-live-card',this.lensDeck,tools),this.ptzPanel,this.zoomPanel,this.careStrip.root,element('div','camera-page-footer',this.playbackButton,this.careButton),this.playbackPanel,this.carePanel),this.qualityPanel);this.stage.append(page);
   this.video.addEventListener('loadedmetadata',()=>this.updateVideoAspect());
@@ -367,15 +370,71 @@ private ensureSecondary(lensId?:number,label?:string):void{
  async stopTalk():Promise<void>{if(this.talking||this.talkPending)await this.endTalk();}
  syncControls(quality:string,recording:boolean,lensId?:number):void{const ownerChanged=recording&&lensId!==undefined&&this.recordingLens!==lensId;if(this.quality===quality&&this.recording===recording&&!ownerChanged)return;if(this.quality!==quality){this.qualityReadings.confirm(quality);this.quality=quality;this.renderQuality();}if(ownerChanged)this.recordingLens=lensId;this.setRecording(recording);}
  private recordingClock():string{const seconds=Math.floor(Math.max(0,performance.now()-this.recordingSince)/1000);return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
- private updateRecordingBadge():void{this.recordingBadge.textContent=`正在录制 ${this.recordingClock()}`;this.recordingBadge.hidden=!this.recording;this.stage.dispatchEvent(new CustomEvent('camera-recording-state',{detail:{recording:this.recording,text:this.recordingBadge.textContent}}));}
+ private updateRecordingBadge():void{
+  let text=`正在录制 ${this.recordingClock()}`;
+  if(this.downloading&&this.clip){
+   const total=Math.max(1,this.clip.duration),position=Math.max(0,Math.min(total,this.clipOffset+mediaView(this.video).currentTime));
+   text=`正在下载回放 ${Math.floor(position/total*100)}%`;
+  }
+  this.recordingBadge.textContent=text;this.recordingBadge.hidden=!this.recording;this.recordingBadge.dataset.downloading=String(this.downloading);
+  this.stage.dispatchEvent(new CustomEvent('camera-recording-state',{detail:{recording:this.recording,text}}));
+ }
  private setRecording(active:boolean,file?:SavedCameraMedia):void{
   if(active)this.recordingLens??=this.clip?.channel??this.selectedLens;
   else{this.recordingLens=undefined;}
   if(this.recording!==active){this.recording=active;if(this.recordingTimer)clearInterval(this.recordingTimer);this.recordingTimer=undefined;if(active){this.recordingSince=performance.now();if(!this.backgrounded)this.recordingTimer=setInterval(()=>this.updateRecordingBadge(),1000);}const glyph=officialIcon(active?'camera:recording':'camera:replay-record');if(active)glyph.setAttribute('viewBox','4 4 24 24');this.replayRecord.replaceChildren(glyph);this.replayRecord.setAttribute('aria-description',active?'结束录制':'开始回看录像');}
   this.updateRecordingBadge();this.updateButtons();
-  if(file&&file.id!==this.savedRecordingId){this.savedRecordingId=file.id;this.showRecordingNotice(`录像已保存：${file.fileName}`,file);showCameraMediaSaved(this.stage,file);this.stage.dispatchEvent(new CustomEvent('camera-recording-saved',{detail:file}));}
+  if(file&&file.id!==this.savedRecordingId){this.savedRecordingId=file.id;const saved=this.downloading?'回放已保存':'录像已保存';this.showRecordingNotice(`${saved}：${file.fileName}`,file);showCameraMediaSaved(this.stage,file,saved);this.stage.dispatchEvent(new CustomEvent('camera-recording-saved',{detail:file}));}
  }
  private showRecordingNotice(message:string,_file?:SavedCameraMedia):void{this.setMessage(message);}
+ private clearDownloadState():void{this.downloading=false;this.downloadCompleting=false;this.downloadRestore=undefined;this.recordingBadge.dataset.downloading='false';}
+ private async downloadReplay():Promise<void>{
+  const clip=this.clip,context=this.context,session=this.session;
+  if(!clip||!context||!session||!this.features?.playback||this.operation||this.recording||this.recordingPending||this.downloading||this.playbackTask||this.browserView!=='playback')return;
+  const epoch=this.epoch,restore={clip,offset:this.replayPosition(),speed:this.playbackRate,paused:this.clipPaused};
+  this.downloading=true;this.downloadRestore=restore;this.downloadCompleting=false;this.updateButtons();
+  try{
+   this.setMessage('正在下载存储卡回放…');
+   await this.loadPlayback(clip,0,1,true,false);
+   if(epoch!==this.epoch||this.session!==session||this.clip!==clip||!sameContext(context,this.context))throw {kind:'staleContext',message:'视频会话已改变。'};
+   if(this.replayResult==='failed'||this.replayEmpty)throw {kind:'recordingFrameUnavailable',message:'未能读取这段存储卡录像，请重试。'};
+   if(this.player)this.player.pause();else mediaView(this.video).pause();
+   this.operation=true;this.updateButtons();
+   const deadline=performance.now()+10000;
+   while(epoch===this.epoch&&this.session===session&&this.clip===clip&&!hasMediaFrame(this.video)&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));
+   if(epoch!==this.epoch||this.session!==session||this.clip!==clip||!hasMediaFrame(this.video))throw {kind:'recordingFrameUnavailable',message:'尚未取得可下载的回放画面，请稍后重试。'};
+   const view=mediaView(this.video),point=this.pointForLens(clip.channel);
+   const reply=await this.command({kind:'record',enabled:true,width:view.videoWidth,height:view.videoHeight,lensId:clip.channel,...point},true);
+   if(reply?.state!=='recording')throw {kind:'mediaSaveFailed',message:'回放下载未能开始，请稍后重试。'};
+   this.setRecording(true);
+   this.clipPaused=false;this.replayBuffer.resetProgress();this.renderPlaybackToggle();this.syncReplayAudio(true);
+   this.operation=false;this.updateButtons();this.armPlaybackFrameTimeout();
+   const player=this.player??mediaView(this.video);
+   void player.play().catch(error=>{if(epoch===this.epoch&&this.clip===clip)this.finishReplay(normalizeError(error).message);});
+  }catch(error){
+   this.operation=false;
+   if(this.recording){this.downloadCompleting=true;await this.finishDownload(error);return;}
+   this.clearDownloadState();this.updateRecordingBadge();this.updateButtons();
+   if(epoch===this.epoch&&sameContext(context,this.context)){this.showError(error);showToast(this.stage,normalizeError(error).message,false);}
+   if(epoch===this.epoch&&this.session===session&&this.clip===clip){try{await this.selectClip(restore.clip,restore.offset,restore.speed,restore.paused);}catch{}}
+  }
+ }
+ private async finishDownload(error?:unknown):Promise<void>{
+  const message=error===undefined?undefined:typeof error==='string'?error:normalizeError(error).message;
+  const clip=this.clip,epoch=this.epoch,restore=this.downloadRestore;
+  this.operation=true;this.pausePlayback();this.updateButtons();
+  try{
+   let file:SavedCameraMedia|undefined;
+   if(this.recording){const reply=await this.command({kind:'record',enabled:false},true);file=reply?.file;this.setRecording(false,file);}
+   if(!file)showToast(this.stage,message??'未能保存回放，请重试。',false);
+  }catch(reason){
+   if(this.recording)this.setRecording(false);
+   showToast(this.stage,normalizeError(reason).message,false);
+  }finally{
+   this.operation=false;this.clearDownloadState();this.updateRecordingBadge();this.updateButtons();
+   if(restore&&epoch===this.epoch&&this.session&&this.browserView==='playback'&&this.clip===clip){try{await this.selectClip(restore.clip,restore.offset,restore.speed,restore.paused);}catch{}}
+  }
+ }
  async leaveDetail():Promise<void>{
   ++this.talkEpoch;this.audio.stopMicrophone();if(this.talking||this.talkPending)await this.endTalk();
   await this.soundTask;
@@ -437,8 +496,9 @@ private ensureSecondary(lensId?:number,label?:string):void{
   this.replayShot.disabled=!this.clip||!active||mediaView(this.video).readyState<2||this.operation;
   this.replaySound.disabled=!this.clip||this.soundButton.disabled;this.replayFullscreen.disabled=!this.clip;
   this.seek.disabled=!this.clip||this.operation||this.recording||this.recordingPending>0;
-  this.replayRecord.disabled=!active||!this.clip||this.operation||this.recordingPending>0||(!this.recording&&(mediaView(this.video).readyState<2||this.clipPaused));this.replayRecord.setAttribute('aria-label',this.recording?'结束回看录像':'开始回看录像');this.replayRecord.setAttribute('aria-pressed',String(this.recording));
-  this.playbackPanel.inert=this.recording||this.recordingPending>0||this.recordingLens!==undefined;
+  this.replayRecord.disabled=!active||!this.clip||this.operation||this.recordingPending>0||this.downloading||(!this.recording&&(mediaView(this.video).readyState<2||this.clipPaused));this.replayRecord.setAttribute('aria-label',this.recording?'结束回看录像':'开始回看录像');this.replayRecord.setAttribute('aria-pressed',String(this.recording));
+  this.replayDownload.disabled=!active||!this.clip||this.operation||this.recording||this.recordingPending>0||this.downloading;this.replayDownload.setAttribute('aria-busy',String(this.downloading));
+  this.playbackPanel.inert=this.recording||this.recordingPending>0||this.recordingLens!==undefined||this.downloading;
   this.rateButton.disabled=!active||!this.clip||this.operation||this.recording||this.soundPending;
   this.playbackPause.disabled=(!active||!this.clip)&&!this.cloudEvent||mediaView(this.video).readyState<2||this.operation||this.recording;this.stage.dataset.playbackPaused=String(this.clipPaused);
   this.talkButton.setAttribute('aria-pressed',String(this.talking));this.talkButton.setAttribute('aria-label',this.talkPending?'正在建立通话，点击取消':this.talking?'结束通话':'开始通话');this.talkButton.setAttribute('aria-description',this.talkButton.getAttribute('aria-label')!);this.talkButton.dataset.pending=String(this.talkPending);
@@ -472,7 +532,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
  private cleanup():void{
   this.cancelPlaybackSelection();
   this.clipTask=this.albumTask=this.playbackTask=undefined;
-  clearCameraMediaToast(this.stage);this.closeQuality(false);
+  this.clearDownloadState();clearCameraMediaToast(this.stage);this.closeQuality(false);
   // Stop explicitly enabled audio before discarding the shared monitor player.
   // Use the captured session so a late result cannot affect a replacement route.
   if(this.context&&this.session){const c={...this.context},s=this.session;
@@ -1044,6 +1104,10 @@ private ensureSecondary(lensId?:number,label?:string):void{
  }
  private finishReplay(error?:string):void{
   if(!this.clip||this.replayResult)return;
+  if(this.downloading&&this.recording){
+   if(this.downloadCompleting)return;
+   this.downloadCompleting=true;void this.finishDownload(error);return;
+  }
   this.replayResult=error?'failed':'ended';
   this.switchingMedia=false;this.mediaGate.reset();
   clearInterval(this.replayTimer);this.replayTimer=undefined;
@@ -1175,7 +1239,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
    await pending;
    if(epoch!==this.epoch||selection!==this.clipSelection)return;
   }
-  if(this.operation&&!this.cloudEvent||this.recordingPending)return;if(this.recording){await this.toggleRecord();if(this.recording||this.operation)return;}
+  if(this.operation&&!this.cloudEvent||this.recordingPending)return;if(this.recording){await this.toggleRecord();if(this.downloading){this.clearDownloadState();this.updateRecordingBadge();}if(this.recording||this.operation)return;}
   const leavingPlayback=!!this.clip||this.replayEmpty;
   ++this.careEpoch;this.showView('live');
   if(this.cloudEvent){this.cleanup();await this.start();return;}

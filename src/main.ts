@@ -113,6 +113,7 @@ import { sizeDeviceGrid } from './ui/device-grid';
 import {cardSizeMenu,cardMenuKeys,showLargeCardChoice} from './ui/card-size-menu';
 import type {CardSize} from './card-size';
 import { bindScrollStrip } from './ui/scroll-strip';
+import { animateRoomTabSelection, captureRoomTabSelection, type RoomTabSelection } from './ui/room-tabs-motion';
 import {PurifierCommands,newPurifierView,type PurifierView} from './purifier';
 import {purifierPage} from './ui/purifier-page';
 import {scalePage} from './ui/scale-page';
@@ -496,6 +497,7 @@ export class App {
   private homeCardOps=new PropertyOperations((key,value)=>this.homeCardRequest(key,value,false),(key,value)=>this.homeCardRequest(key,value,true),()=>this.homeCardChanged());
   private homeBusy = false;
   private roomId = '*';
+  private roomTabsMotionFrom?: RoomTabSelection;
   private context: DeviceContext | undefined;
   /** 打开面板的设备副本：共享设备不在当前家庭设备表里，渲染时仍要能找到它。 */
   private panelDevice: Device | undefined;
@@ -1101,7 +1103,7 @@ export class App {
     }
     const scroll = this.root.querySelector('.device-page-scroll'); if (scroll) scroll.scrollTop = scrollTop;
     const homeScrollView=this.root.querySelector('.home-screen');if(homeScrollView)homeScrollView.scrollTop=homeScroll;
-    const roomStrip=this.root.querySelector('.room-tabs');if(roomStrip)roomStrip.scrollLeft=roomsScroll;
+    const roomStrip=this.root.querySelector<HTMLElement>('.room-tabs');if(roomStrip){roomStrip.scrollLeft=roomsScroll;const from=this.roomTabsMotionFrom;this.roomTabsMotionFrom=undefined;animateRoomTabSelection(roomStrip,from,this.roomId);}
     const devicePage=this.root.querySelector<HTMLElement>('.device-page');
     if(devicePage){devicePage.setAttribute('role','dialog');devicePage.setAttribute('aria-modal','true');devicePage.tabIndex=-1;}
     if (this.accountOpen) this.root.append(this.renderAccount());
@@ -1481,6 +1483,11 @@ export class App {
     sizeDeviceGrid(grid,this.gridOrder(devices.map(d=>d.did)));this.syncHomeRouterRates();this.homeCardChanged();return true;
   }
 
+  private chooseRoom(roomId:string,after?:()=>void):void{
+    this.roomTabsMotionFrom=captureRoomTabSelection(this.root.querySelector<HTMLElement>('.room-tabs'));
+    this.roomId=roomId;after?.();this.render();
+  }
+
   private renderWorkspace(): HTMLElement {
     this.scenesView.dispose();
     if(this.settingsOpen)return settingsPage({application:{card:(category,view)=>this.application.card(category,view,this.homes,this.selectedHomeId)},homeAvailable:!!this.session?.loggedIn&&!!this.selectedHomeId,changed:()=>this.render(),view:this.settingsView,homeName:this.currentHome()?.name??'',devices:this.snapshot?.devices??[],monitorCatalog:this.monitorCatalog,preferences:this.preferences.view?{...this.preferences.view,monitor:{enabled:this.monitorRunning,excludedDeviceIds:this.preferences.view.monitor?.excludedDeviceIds??[]}}:undefined,loading:this.preferencesLoading,pending:this.preferences.pendingCount>0,error:this.preferencesError??this.preferences.error,
@@ -1562,16 +1569,20 @@ export class App {
       }
     }
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
-    rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
-    rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
+    const addRoomTab=(id:string,label:string,after?:()=>void)=>{
+      const tab=button(label,`room-tab${this.roomId===id?' active':''}`,()=>this.chooseRoom(id,after));
+      tab.dataset.roomId=id;rooms.append(tab);
+    };
+    addRoomTab('@scenes','场景',()=>{void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());});
+    addRoomTab('*','全屋');
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEcovacs(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); void this.loadTclAc(true); void this.loadNarwal(true); void this.loadPanasonicTv(true); this.render(); }));
-    for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
-    if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
+    addRoomTab('@third-party','第三方智能',()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;void this.loadHaier(true);void this.loadMidea(true);void this.loadEcovacs(true);void this.loadEzviz(true);void this.loadLanCameras(true);void this.loadDaikin(true);void this.loadGree(true);void this.loadTclAc(true);void this.loadNarwal(true);void this.loadPanasonicTv(true);});
+    for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) addRoomTab(room.id,room.name);
+    if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) addRoomTab('?','未分配');
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
     // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
     const sharedCount=this.sharedMap().size;
-    if(sharedCount)rooms.append(button('共享设备', `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
+    if(sharedCount)addRoomTab('@shared','共享设备');
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
