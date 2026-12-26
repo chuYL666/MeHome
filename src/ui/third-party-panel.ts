@@ -7,6 +7,7 @@ import type {GreeSnapshot, DiscoveredGree} from '../gree';
 import type {TclAcSnapshot, DiscoveredTclAc} from '../tcl-ac';
 import type {NarwalSnapshot} from '../narwal';
 import type {PanasonicTvSnapshot, PanasonicTvAction} from '../panasonic-tv';
+import type {EcovacsSnapshot, EcovacsAction} from '../ecovacs';
 import {element} from './dom';
 import {icon, type IconName} from '../icons';
 import './third-party.css';
@@ -36,6 +37,17 @@ export interface MideaHost extends ControlHost {
   refresh: () => void;
   openDevice: (id: string) => void;
   closeDevice: () => void;
+}
+
+export interface EcovacsHost {
+  snapshot: () => EcovacsSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  login: (account: string, password: string, country?: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  control: (id: string, action: EcovacsAction) => Promise<void>;
 }
 
 export interface LanCameraHost {
@@ -173,9 +185,9 @@ function mideaSummary(device: MideaDevice): string {
 }
 
 /** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost): HTMLElement {
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost, ecovacs?: EcovacsHost): HTMLElement {
   const room = element('section', 'third-party-room');
-  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : [])].join('、');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
@@ -191,6 +203,7 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
   if (tclAc) room.append(tclAcSection(tclAc));
   if (narwal) room.append(narwalSection(narwal));
   if (panasonicTv) room.append(panasonicTvSection(panasonicTv));
+  if (ecovacs) room.append(ecovacsSection(ecovacs));
   return room;
 }
 
@@ -1015,6 +1028,61 @@ function panasonicTvSection(host: PanasonicTvHost): HTMLElement {
         element('span', 'third-party-card-summary', summary),
         controls,
         element('span', 'third-party-lan-actions', remove))));
+  }
+  section.append(grid);
+  return section;
+}
+
+function ecovacsSection(host: EcovacsHost): HTMLElement {
+  const section = element('section', 'third-party-provider');
+  const snapshot = host.snapshot();
+  if (!snapshot && host.loading()) {
+    section.append(element('p', 'third-party-loading', '正在读取科沃斯设备…'));
+    return section;
+  }
+  const state = snapshot ?? {loggedIn: false, account: null, connected: false, error: null, devices: []};
+  const failure = host.error() ?? state.error ?? undefined;
+  if (!state.loggedIn) {
+    section.append(loginForm({
+      brand: '科沃斯 ECOVACS', dot: 'is-ecovacs', busy: host.busy(), failure,
+      usernamePlaceholder: '科沃斯账号（手机号/邮箱）', passwordPlaceholder: '科沃斯密码',
+      hint: '用科沃斯 App（大陆版）的账号和密码登录。令牌只保存在本机；登录后可查看扫地机器人电量与状态，并控制清扫、暂停、回充。',
+      onSubmit: (account, password) => { void host.login(account, password); },
+    }));
+    return section;
+  }
+  const anyOnline = state.devices.some(device => device.online);
+  const gateway = element('span', `third-party-gateway${anyOnline ? ' is-online' : ''}`, anyOnline ? '已连接科沃斯云' : '科沃斯云连接未建立');
+  section.append(providerToolbar(`科沃斯 ECOVACS · ${state.account ?? '已登录'}`, gateway, host.busy(), () => { void host.refresh(); }, () => { void host.logout(); }));
+  if (failure) section.append(element('p', 'third-party-error', failure));
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() ? '正在读取科沃斯设备…' : '科沃斯账号下暂无扫地机器人。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const summary = device.online
+      ? `电量 ${device.battery != null ? `${device.battery}%` : '--'} · ${device.stateLabel || '待机'}${device.charging && device.stateLabel !== '充电中' ? ' · 充电中' : ''}`
+      : device.error || '离线（请检查机器人是否通电并连接 Wi-Fi）';
+    const controls = element('span', 'third-party-daikin-controls');
+    const makeButton = (label: string, action: EcovacsAction, primary = false) => {
+      const button = element('button', `button button-small ${primary ? 'button-primary' : 'button-secondary'}`, label);
+      button.type = 'button'; button.disabled = !device.online || host.busy();
+      button.addEventListener('click', () => { void host.control(device.id, action); });
+      return button;
+    };
+    if (device.online) {
+      if (device.paused) controls.append(makeButton('继续', 'resume', true));
+      else if (device.state === 'cleaning') controls.append(makeButton('暂停', 'pause', true));
+      else if (device.state === 'idle' || device.state === 'docked') controls.append(makeButton('开始清扫', 'start', true));
+      if (device.state !== 'docked' && device.state !== 'cleaning' && device.state !== 'paused' && device.state !== 'returning') controls.append(makeButton('回充', 'dock'));
+    }
+    grid.append(element('article', `third-party-card third-party-lan-card${device.online ? '' : ' is-offline'}`,
+      element('div', 'third-party-card-body',
+        element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online)),
+        element('span', 'third-party-card-model', `科沃斯扫地机器人 · ${device.deviceName || device.class}`),
+        element('span', 'third-party-card-summary', summary),
+        controls)));
   }
   section.append(grid);
   return section;

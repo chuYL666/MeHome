@@ -199,6 +199,7 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .third-party-brand-dot.is-narwal { background:linear-gradient(135deg,#7b5cff,#4fb7ff); }
 
 .third-party-brand-dot.is-panasonic { background:linear-gradient(135deg,#0b5fd7,#5aa7ff); }
+.third-party-brand-dot.is-ecovacs { background:linear-gradient(135deg,#1f8f6b,#59c79a); }
 
 /* 深色模式：恢复原有深色卡片与半透明胶囊 */
 :root[data-theme="dark"] .third-party-link { color:#4ba3ff; }

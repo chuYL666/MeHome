@@ -66,6 +66,7 @@ import {greeAdd as greeAddApi,greeControl as greeControlApi,greeDiscover as gree
 import {tclAcAdd as tclAcAddApi,tclAcControl as tclAcControlApi,tclAcDiscover as tclAcDiscoverApi,tclAcRefresh as tclAcRefreshApi,tclAcRemove as tclAcRemoveApi,tclAcSnapshot as tclAcSnapshotApi,listenTclAcChanged,type TclAcSnapshot,type DiscoveredTclAc} from './tcl-ac';
 import {narwalAdd as narwalAddApi,narwalControl as narwalControlApi,narwalRefresh as narwalRefreshApi,narwalRemove as narwalRemoveApi,narwalSnapshot as narwalSnapshotApi,listenNarwalChanged,type NarwalSnapshot} from './narwal';
 import {panasonicTvAdd as panasonicTvAddApi,panasonicTvControl as panasonicTvControlApi,panasonicTvRefresh as panasonicTvRefreshApi,panasonicTvRemove as panasonicTvRemoveApi,panasonicTvSnapshot as panasonicTvSnapshotApi,listenPanasonicTvChanged,type PanasonicTvSnapshot,type PanasonicTvAction} from './panasonic-tv';
+import {ecovacsLogin as ecovacsLoginApi,ecovacsLogout as ecovacsLogoutApi,ecovacsRefresh as ecovacsRefreshApi,ecovacsControl as ecovacsControlApi,ecovacsSnapshot as ecovacsSnapshotApi,listenEcovacsChanged,type EcovacsSnapshot,type EcovacsAction} from './ecovacs';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
@@ -672,6 +673,11 @@ export class App {
   private haierError?:string;
   private thirdPartyDeviceId?:string;
   private thirdPartyProvider?:'haier'|'midea'|'ezviz';
+  // 第三方智能 · 科沃斯 ECOVACS：云账号快照、登录与控制忙态。
+  private ecovacs?:EcovacsSnapshot;
+  private ecovacsLoading=false;
+  private ecovacsBusy=false;
+  private ecovacsError?:string;
   // 第三方智能 · 美的美居：账号快照、登录/控制忙态与局域网轮询。
   private midea?:MideaSnapshot;
   private mideaLoading=false;
@@ -859,6 +865,7 @@ export class App {
         listen<import('./application-settings').AppUpdateStatus>('desktop-update-state',event=>{this.application.acceptUpdate(event.payload,this.settingsOpen);}),
         listenHaierChanged(()=>{void this.loadHaier(false);}),
         listenMideaChanged(()=>{void this.loadMidea(false);}),
+        listenEcovacsChanged(()=>{void this.loadEcovacs(false);}),
         listenEzvizChanged(()=>{void this.loadEzviz(false);}),
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
         listenDaikinChanged(()=>{void this.loadDaikin(false);}),
@@ -877,6 +884,7 @@ export class App {
       this.startSpeakerCardPolling();
       void this.loadHaier(true);
       void this.loadMidea(true);
+      void this.loadEcovacs(true);
       void this.loadEzviz(true);
       void this.loadLanCameras(true);
       void this.loadDaikin(true);
@@ -1557,7 +1565,7 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); void this.loadTclAc(true); void this.loadNarwal(true); void this.loadPanasonicTv(true); this.render(); }));
+    rooms.append(button('第三方智能', `room-tab${this.roomId === '@third-party' ? ' active' : ''}`, () => { this.roomId = '@third-party'; this.thirdPartyDeviceId=undefined; this.thirdPartyProvider=undefined; void this.loadHaier(true); void this.loadMidea(true); void this.loadEcovacs(true); void this.loadEzviz(true); void this.loadLanCameras(true); void this.loadDaikin(true); void this.loadGree(true); void this.loadTclAc(true); void this.loadNarwal(true); void this.loadPanasonicTv(true); this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1656,6 +1664,62 @@ export class App {
       control:(deviceId:string,values:Record<string,unknown>)=>this.haierControl(deviceId,values),
       openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='haier';this.render();},
       closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+    };
+  }
+  /** 第三方智能 · 科沃斯 ECOVACS：云账号登录、读取设备状态与下发清扫指令。 */
+  private async loadEcovacs(force=false):Promise<void>{
+    if(!isTauri()||this.ecovacsLoading||this.disposed)return;
+    this.ecovacsLoading=true;
+    try{
+      const next=await ecovacsSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.ecovacs);
+      this.ecovacs=next;
+      if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+      if(force&&next.loggedIn&&!next.devices.length&&!this.ecovacsBusy){this.ecovacsLoading=false;void this.ecovacsRefresh();return;}
+    }catch{/* 科沃斯账号读取失败不影响其他设备。 */}
+    finally{this.ecovacsLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.ecovacs&&!this.context)this.render();
+  }
+  private async ecovacsLogin(account:string,password:string,country?:string):Promise<void>{
+    if(this.ecovacsBusy)return;
+    if(!account||!password){this.ecovacsError='请输入科沃斯账号和密码。';this.render();return;}
+    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
+    try{
+      const next=await ecovacsLoginApi(account,password,country);
+      this.ecovacs=next;if(next.error)this.ecovacsError=next.error;
+    }catch(error){
+      this.ecovacsError=normalizeError(error).message;
+      try{this.ecovacs=await ecovacsSnapshotApi();}catch{/* 保留错误提示。 */}
+    }
+    finally{this.ecovacsBusy=false;this.render();}
+  }
+  private async ecovacsLogout():Promise<void>{
+    if(this.ecovacsBusy)return;
+    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
+    try{this.ecovacs=await ecovacsLogoutApi();}
+    catch(error){this.ecovacsError=normalizeError(error).message;}
+    finally{this.ecovacsBusy=false;this.render();}
+  }
+  private async ecovacsRefresh():Promise<void>{
+    if(this.ecovacsBusy)return;
+    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
+    try{const next=await ecovacsRefreshApi();this.ecovacs=next;if(next.error)this.ecovacsError=next.error;}
+    catch(error){this.ecovacsError=normalizeError(error).message;}
+    finally{this.ecovacsBusy=false;this.render();}
+  }
+  private async ecovacsControl(id:string,action:EcovacsAction):Promise<void>{
+    if(this.ecovacsBusy)return;
+    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
+    try{const next=await ecovacsControlApi(id,action);this.ecovacs=next;if(next.error)this.ecovacsError=next.error;}
+    catch(error){this.ecovacsError=normalizeError(error).message;}
+    finally{this.ecovacsBusy=false;this.render();}
+  }
+  private ecovacsHost(){
+    return {
+      snapshot:()=>this.ecovacs,loading:()=>this.ecovacsLoading,busy:()=>this.ecovacsBusy,error:()=>this.ecovacsError,
+      login:(account:string,password:string,country?:string)=>this.ecovacsLogin(account,password,country),
+      logout:()=>this.ecovacsLogout(),refresh:()=>this.ecovacsRefresh(),
+      control:(id:string,action:EcovacsAction)=>this.ecovacsControl(id,action),
     };
   }
   /** 第三方智能 · 萤石 EZVIZ：读取快照、登录/验证码、退出与刷新。 */
@@ -2101,7 +2165,7 @@ export class App {
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost(),this.tclAcHost(),this.narwalHost(),this.panasonicTvHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost(),this.tclAcHost(),this.narwalHost(),this.panasonicTvHost(),this.ecovacsHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');

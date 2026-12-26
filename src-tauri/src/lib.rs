@@ -17,6 +17,7 @@ mod appliance_alert;
 #[cfg(feature = "desktop")]
 mod camera_alert;
 mod daikin;
+mod ecovacs;
 mod ezviz;
 mod gree;
 mod haier;
@@ -1499,6 +1500,7 @@ mod desktop {
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::camera_alert::install(app.handle());
                 crate::daikin::install(app.handle());
+                crate::ecovacs::install(app.handle());
                 crate::ezviz::install(app.handle());
                 crate::gree::install(app.handle());
                 crate::lan_camera::install(app.handle());
@@ -1676,6 +1678,11 @@ mod desktop {
                 crate::daikin::daikin_add,
                 crate::daikin::daikin_remove,
                 crate::daikin::daikin_control,
+                crate::ecovacs::ecovacs_snapshot,
+                crate::ecovacs::ecovacs_login,
+                crate::ecovacs::ecovacs_logout,
+                crate::ecovacs::ecovacs_refresh,
+                crate::ecovacs::ecovacs_control,
                 crate::ezviz::ezviz_snapshot,
                 crate::ezviz::ezviz_login,
                 crate::ezviz::ezviz_send_code,
