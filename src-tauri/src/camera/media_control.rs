@@ -778,7 +778,13 @@ impl Control {
                     offset,
                     speed,
                 } if caps.playback => {
-                    if self.recording.is_some() {
+                    // 下载回放时录制器保持打开，缓冲区耗尽后用同一镜头续播下一段，
+                    // 新流帧继续写入同一个 MP4；其他镜头仍必须先结束录像。
+                    if self
+                        .recording
+                        .as_ref()
+                        .is_some_and(|(_, _, selected)| *selected != channel as u8)
+                    {
                         let _ = request
                             .reply
                             .send(Err(AppError::invalid("请先结束回看录像。")));

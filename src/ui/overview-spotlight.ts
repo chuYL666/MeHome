@@ -16,6 +16,9 @@ export interface OverviewSpotlight {
   destroy: () => void;
 }
 
+/** 看板每次刷新都会重建整块 DOM，记住最后停留的卡片，避免光斑自己跳回第一张。 */
+let rememberedKey = '';
+
 export function attachOverviewSpotlight(row: HTMLElement, selector: string): OverviewSpotlight {
   if (typeof window === 'undefined') return { sync: () => {}, destroy: () => {} };
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -41,6 +44,8 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
   let resizeObserver: ResizeObserver | undefined;
 
   const buttons = (): HTMLButtonElement[] => [...row.querySelectorAll<HTMLButtonElement>(selector)];
+  const keyOf = (node: HTMLButtonElement | undefined): string =>
+    node?.dataset.focusKey ?? node?.querySelector('.dashboard-chip-label')?.textContent ?? '';
   const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
   const apply = (): void => {
@@ -83,6 +88,7 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
   const setIndex = (next: number, instant = false): void => {
     if (!rects.length) return;
     index = clamp(next, 0, rects.length - 1);
+    rememberedKey = keyOf(targets[index]);
     targetX = rects[index].x;
     targetW = rects[index].w;
     if (instant || !ready) {
@@ -189,6 +195,12 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
   document.addEventListener('dashboard:sheet-closed', onSheetClosed);
 
   let bootRaf = 0;
+  const initialIndex = (): number => {
+    const active = row.querySelector<HTMLButtonElement>(`${selector}.is-selected`);
+    const wanted = active ?? targets.find((node) => keyOf(node) === rememberedKey) ?? targets[0];
+    const next = wanted ? targets.indexOf(wanted) : -1;
+    return next >= 0 ? next : 0;
+  };
   const boot = (): void => {
     bootRaf = 0;
     if (destroyed) return;
@@ -196,24 +208,24 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
       bootRaf = requestAnimationFrame(boot);
       return;
     }
+    targets = buttons();
+    const wanted = initialIndex();
     measure();
-    if (!ready && rects.length) {
-      const active = row.querySelector<HTMLButtonElement>(`${selector}.is-selected`);
-      const next = targets.indexOf(active ?? targets[0]);
-      setIndex(next >= 0 ? next : 0, true);
-    }
+    if (rects.length) setIndex(wanted, true);
   };
 
   const sync = (): void => {
     const active = row.querySelector<HTMLButtonElement>(`${selector}.is-selected`);
-    const previous = targets[index];
+    targets = buttons();
+    const keepKey = active ? keyOf(active) : rememberedKey || keyOf(targets[index]);
     measure();
     if (!rects.length) {
       layer.style.display = 'none';
       return;
     }
     layer.style.display = '';
-    const wanted = active ?? previous ?? targets[0];
+    const wanted = (keepKey && targets.find((node) => keyOf(node) === keepKey)) ||
+      targets[clamp(index, 0, targets.length - 1)] || targets[0];
     const next = targets.indexOf(wanted);
     setIndex(next >= 0 ? next : 0, true);
   };
@@ -222,9 +234,13 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       if (destroyed || !row.isConnected) return;
-      const keep = targets[index];
+      targets = buttons();
+      const keepKey = rememberedKey || keyOf(targets[index]);
       measure();
-      const next = targets.indexOf(keep);
+      if (!rects.length) return;
+      const wanted = (keepKey && targets.find((node) => keyOf(node) === keepKey)) ||
+        targets[clamp(index, 0, targets.length - 1)] || targets[0];
+      const next = targets.indexOf(wanted);
       if (next >= 0 && ready) setIndex(next, true);
     });
     resizeObserver.observe(row);

@@ -137,21 +137,6 @@ if (location.search.includes('open=1')) {
   }, 300);
 }
 
-// ?tip=空调 时把概览数字的悬停提示直接显出来，方便截图确认气泡样式。
-// 截图工具不一定会跑定时器，所以同步触发。
-const tip = new URLSearchParams(location.search).get('tip');
-if (tip) {
-  // 无头截图会停在动画首帧（opacity:0），截图时关掉入场动画。
-  const style = document.createElement('style');
-  style.textContent = '.dashboard-chip-tip{animation:none!important}';
-  document.head.append(style);
-  for (const chip of document.querySelectorAll<HTMLElement>('.dashboard-chip')) {
-    if (chip.querySelector('.dashboard-chip-label')?.textContent === tip) {
-      chip.dispatchEvent(new PointerEvent('pointerenter'));
-    }
-  }
-}
-
 // ?sheet=灯光 自动点开分类清单，确认设备开关与在线优先排序。
 const sheet = new URLSearchParams(location.search).get('sheet');
 if (sheet) {

@@ -1080,7 +1080,8 @@ private ensureSecondary(lensId?:number,label?:string):void{
   }
  }
  private async refillPlayback(now=performance.now()):Promise<void>{
-  if(!this.clip||this.replayResult||this.pendingClip||this.clipPaused||this.operation||this.recording||this.recordingPending||this.stage.dataset.videoState!=='playing'||
+  const downloadRecording=this.downloading&&this.recording;
+  if(!this.clip||this.replayResult||this.pendingClip||this.clipPaused||this.operation||this.recording&&!downloadRecording||this.recordingPending||this.stage.dataset.videoState!=='playing'||
     this.backgrounded||this.monitorHidden||document.hidden||!this.stage.isConnected||this.stage.dataset.cameraAlbum==='true'){
    this.replayBuffer.resetProgress();return;
   }
@@ -1117,7 +1118,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
   this.updateButtons();
  }
  private playClip(clip:CameraClip,offset=0,speed=this.playbackRate,paused=false,thumbnail=false):Promise<void>{
-  if(!this.session||this.operation||this.recording||this.recordingPending)return Promise.resolve();
+  if(!this.session||this.operation||this.recordingPending||(this.recording&&!this.downloading))return Promise.resolve();
   const task=this.loadPlayback(clip,offset,speed,paused,thumbnail);
   this.playbackTask=task;
   return task.finally(()=>{if(this.playbackTask===task)this.playbackTask=undefined;});
@@ -1134,7 +1135,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
    this.clipOffset=Math.max(0,Math.min(Number.isFinite(offset)?Math.floor(offset):0,clip.duration-1));
    this.renderRate();this.renderLenses();this.setState('waiting-frame','正在读取存储卡录像…');
    this.mediaGate.begin();this.releaseDecoder();this.audio.clearPlayback();this.audio.setPlaybackBuffered(true);
-   this.syncReplayAudio(paused||thumbnail);
+   this.syncReplayAudio(paused||thumbnail||this.downloading);
    this.updateButtons();
    const reply=await this.command({kind:'playback',start:clip.start,offset:this.clipOffset,channel:clip.channel,speed:speed>1?4:1},false,true,current);
    if(!current())return;

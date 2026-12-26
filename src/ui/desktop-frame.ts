@@ -7,7 +7,6 @@ import {nativeFullscreen,setNativeFullscreen} from '../desktop-fullscreen';
 import {showThemedWindow,toggleAppearance} from '../appearance';
 import {mountAlertInbox} from './alert-inbox-panel';
 import {titlebarIcon} from './titlebar-icon';
-import {installTitlebarFlip} from './titlebar-flip';
 
 export interface DesktopWindow {
   minimize():Promise<void>;
@@ -105,5 +104,5 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
 }
 
 export function setupDesktopFrame():void {
-  if(isTauri()){mountDesktopFrame(getCurrentWindow());installTitlebarFlip();void showThemedWindow().catch(error=>console.warn('Window show failed',error));}
+  if(isTauri()){mountDesktopFrame(getCurrentWindow());void showThemedWindow().catch(error=>console.warn('Window show failed',error));}
 }

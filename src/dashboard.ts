@@ -929,45 +929,8 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  (list.querySelector<HTMLElement>('[data-focus-key]')??panel).focus({preventScroll:true});
 }
 
-/** 概览数字的悬停提示：自己画一个，跟卡片同一套观感，也不用等系统气泡那一秒延迟。 */
-let chipTip:HTMLDivElement|undefined;
-let chipTipAnchor:HTMLElement|undefined;
-function hideChipTip():void{
- chipTip?.remove();
- chipTip=undefined;
- chipTipAnchor=undefined;
-}
-function showChipTip(anchor:HTMLElement,text:string):void{
- if(chipTip&&chipTipAnchor===anchor&&chipTip.textContent===text)return;
- hideChipTip();
- const host=document.body;
- if(!host)return;
- const tip=element('div','dashboard-chip-tip',text);
- tip.setAttribute('role','tooltip');
- host.append(tip);
- const rect=anchor.getBoundingClientRect();
- const box=tip.getBoundingClientRect();
- const gap=8;
- // 上面放得下就放上面，贴顶时翻到下面；左右也收一下，气泡不出屏。
- const above=rect.top-box.height-gap>=8;
- const center=rect.left+rect.width/2;
- const left=Math.max(8,Math.min(center-box.width/2,window.innerWidth-box.width-8));
- tip.dataset.side=above?'up':'down';
- tip.style.left=`${Math.round(left)}px`;
- tip.style.top=`${Math.round(above?rect.top-box.height-gap:rect.bottom+gap)}px`;
- // 尖角始终指向被hover的那个数字，气泡贴边挪过也不会歪。
- tip.style.setProperty('--tip-arrow-x',`${Math.round(Math.max(10,Math.min(center-left,box.width-10)))}px`);
- chipTip=tip;
- chipTipAnchor=anchor;
-}
-// 滚动或改窗口尺寸时气泡会跟数字错位，直接收掉。
-if(typeof window!=='undefined'){
- window.addEventListener('scroll',()=>hideChipTip(),true);
- window.addEventListener('resize',()=>hideChipTip());
-}
-
 export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
- hideChipTip();closeClimateMenu();
+ closeClimateMenu();
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
  const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'));
@@ -1039,17 +1002,10 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
   if(devices.length){
    const heading=label;
-   const tipText=`查看${label}列表`;
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
-   node.setAttribute('aria-label',`${label} ${value}${extra}，${tipText}`);
-   // 原生 title 的气泡是系统方框，跟界面不搭，这里改用自绘提示。
-   node.addEventListener('pointerenter',()=>showChipTip(node,tipText));
-   node.addEventListener('pointerleave',hideChipTip);
-   node.addEventListener('focus',()=>showChipTip(node,tipText));
-   node.addEventListener('blur',hideChipTip);
+   node.setAttribute('aria-label',`${label} ${value}${extra}`);
    node.addEventListener('click',()=>{
-    hideChipTip();
     deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined,applianceAlertSwitches:options.applianceAlertSwitches,onApplianceAlertSwitch:options.onApplianceAlertSwitch,applianceAlertDids:options.applianceAlertDids});
    });
   }
