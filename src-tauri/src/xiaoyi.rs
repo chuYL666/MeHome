@@ -1015,6 +1015,18 @@ pub async fn media_url_for(device_id: &str, quality: Option<&str>) -> Result<Xia
     media_url_for_state(&state, device_id, quality).await
 }
 
+/// 对外约定：quality "1" = 高清，quality "0" = 标清/流畅。
+/// 小翼云端 getDeviceMediaUrl 的 mediaType 语义相反：0 = 高清主码流，1 = 标清/流畅子码流。
+fn media_type_for_quality(quality: Option<&str>) -> (&'static str, &'static str) {
+    let preferred = quality.filter(|value| *value == "0" || *value == "1").unwrap_or("1");
+    let primary = if preferred == "0" { "1" } else { "0" };
+    (preferred, primary)
+}
+
+fn quality_for_media_type(media_type: &str) -> &'static str {
+    if media_type == "0" { "1" } else { "0" }
+}
+
 async fn media_url_for_state(
     state: &Arc<XiaoyiState>,
     device_id: &str,
@@ -1031,10 +1043,10 @@ async fn media_url_for_state(
             .ok_or_else(|| "没有找到这台小翼管家设备，请刷新设备列表。".to_string())?;
         (account.token, device)
     };
-    let preferred = quality.filter(|value| *value == "0" || *value == "1").unwrap_or("1");
-    let candidates = if preferred == "0" { ["0", "1"] } else { ["1", "0"] };
+    let (preferred, primary) = media_type_for_quality(quality);
+    let alternate = if primary == "0" { "1" } else { "0" };
     let mut last_error: Option<String> = None;
-    for media_type in candidates {
+    for media_type in [primary, alternate] {
         let root = match post_new(
             "/gw/accountservice/getDeviceMediaUrl",
             &[
@@ -1054,7 +1066,7 @@ async fn media_url_for_state(
         let url = json_str(&root, "url")
             .or_else(|| root.get("data").and_then(|data| json_str(data, "url")));
         if let Some(url) = url.filter(|url| !url.is_empty()) {
-            return Ok(XiaoyiMediaUrl { url, quality: media_type.to_string() });
+            return Ok(XiaoyiMediaUrl { url, quality: quality_for_media_type(media_type).to_string() });
         }
         let code = response_code(&root);
         last_error = Some(match code {
@@ -1080,6 +1092,16 @@ async fn media_url_for_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_type_quality_labels_match_xiaoyi_semantics() {
+        // 高清（对外 "1"）走小翼 mediaType=0；流畅/标清（对外 "0"）走 mediaType=1。
+        assert_eq!(media_type_for_quality(Some("1")), ("1", "0"));
+        assert_eq!(media_type_for_quality(Some("0")), ("0", "1"));
+        assert_eq!(media_type_for_quality(None), ("1", "0"));
+        assert_eq!(quality_for_media_type("0"), "1");
+        assert_eq!(quality_for_media_type("1"), "0");
+    }
 
     #[test]
     fn xxtea_roundtrip_matches_reference_algorithm() {
