@@ -1018,7 +1018,11 @@ pub async fn media_url_for(device_id: &str, quality: Option<&str>) -> Result<Xia
 /// 对外约定：quality "1" = 高清，quality "0" = 标清/流畅。
 /// 小翼云端 getDeviceMediaUrl 的 mediaType 语义相反：0 = 高清主码流，1 = 标清/流畅子码流。
 fn media_type_for_quality(quality: Option<&str>) -> (&'static str, &'static str) {
-    let preferred = quality.filter(|value| *value == "0" || *value == "1").unwrap_or("1");
+    let preferred: &'static str = match quality {
+        Some("0") => "0",
+        Some("1") => "1",
+        _ => "1",
+    };
     let primary = if preferred == "0" { "1" } else { "0" };
     (preferred, primary)
 }

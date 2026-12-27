@@ -4,6 +4,7 @@ import {dismissOnBackdrop} from './dialog-dismiss';
 import {bindDialogFocus} from './dialog-focus';
 import {dataWidgetCatalog,type DataWidgetKind} from './data-widget';
 import type {WidgetSupport} from '../desktop-widgets';
+import {normalizeError} from '../logic';
 
 /** 桌面上能选的摄像头：名称、房间和在线状态，离线也能固定，只是画面要等它上线。 */
 export interface WidgetGalleryCamera{did:string;name:string;roomName?:string;online?:boolean}
@@ -45,7 +46,7 @@ export function openWidgetGallery(options:WidgetGalleryOptions):HTMLDialogElemen
   if(busy)return;
   busy=true;notice='';render();
   action().catch((error:unknown)=>{
-   notice=error instanceof Error&&error.message?error.message:'操作失败，稍后再试。';
+   notice=normalizeError(error).message;
   }).finally(()=>{busy=false;if(dialog.isConnected)render();});
  };
 

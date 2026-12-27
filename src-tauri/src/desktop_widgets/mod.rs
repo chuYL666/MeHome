@@ -1149,7 +1149,9 @@ impl Widgets {
         let scope = root.account_scope().await?;
         // 摄像头可能在当前家庭、共享家庭或小翼管家虚拟家庭里；按账号监控目录查找。
         let view = root.monitor_catalog_view(false).await?;
-        if view.generation != generation {
+        // 监控目录里的 generation 是账号鉴权代次，和当前家庭上下文的 generation 不是同一套编号；
+        // 这里只核对目录属于当前账号，上下文代次已由上面的 context_identity 校验。
+        if view.scope != scope {
             return Err(AppError::stale());
         }
         let household = view
@@ -2208,7 +2210,20 @@ pub async fn widget_gallery_catalog(
     gallery_allowed(&window)?;
     let state = app.state::<AppState>();
     let (home_id, generation) = state.context_identity().await?;
-    let devices = state.context_devices().await?;
+    let mut devices = state.context_devices().await?;
+    // 托盘面板也要能选共享家庭和小翼管家/和家亲的摄像头；主窗口的监控清单同样来自这份账号目录。
+    if let Ok(view) = state.monitor_catalog_view(false).await {
+        for household in view.homes {
+            if household.error.is_some() {
+                continue;
+            }
+            for device in household.devices {
+                if !devices.iter().any(|existing| existing.did == device.did) {
+                    devices.push(device);
+                }
+            }
+        }
+    }
     Ok(serde_json::json!({
         "homeId": home_id,
         "generation": generation,

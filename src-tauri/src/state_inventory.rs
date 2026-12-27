@@ -49,6 +49,19 @@ impl AppState {
     /// Widgets refresh only their bound home, never an all-home catalog or panels.
     pub(crate) async fn refresh_widget_inventory(&self) -> Result<()> {
         let (home, generation) = self.context_identity().await?;
+        // 小翼管家/和家亲是本地虚拟家庭，没有对应的米家云端家庭接口；
+        // 直接从已登录的第三方账号快照同步设备，避免定时刷新一直报错。
+        if home == crate::xiaoyi::WALL_HOME_ID || home == crate::hejiaqin::WALL_HOME_ID {
+            let household = if home == crate::xiaoyi::WALL_HOME_ID {
+                crate::xiaoyi::wall_household().await
+            } else {
+                crate::hejiaqin::wall_household().await
+            }
+            .ok_or_else(|| AppError::invalid("第三方摄像头账号尚未登录或没有摄像头。"))?;
+            self.sync_widget_inventory(&home, household.devices).await?;
+            self.mark_inventory(&home).await;
+            return Ok(());
+        }
         let (cloud, descriptor) = {
             let inner = self.inner.lock().await;
             inner.check(&home, generation)?;
