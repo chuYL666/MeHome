@@ -191,6 +191,29 @@ impl Group {
                 }
             };
             let result = async {
+                if crate::xiaoyi::is_wall_did(&device.did) {
+                    drop(initial_turn);
+                    let did = device.did.clone();
+                    let home_id = home.id.clone();
+                    let group_generation = group.generation;
+                    return stream.start_external(
+                        home_id,
+                        group_generation,
+                        did.clone(),
+                        ticket,
+                        move |tx, stop, poll, last_frame, authenticated, started| {
+                            crate::xiaoyi_wall::run_worker(
+                                &did,
+                                tx,
+                                stop,
+                                poll,
+                                last_frame,
+                                authenticated,
+                                started,
+                            )
+                        },
+                    );
+                }
                 let retry = if !initial {
                     tokio::time::timeout(QUEUE_TIMEOUT, group.initial.wait())
                         .await

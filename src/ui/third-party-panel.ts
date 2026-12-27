@@ -1,6 +1,7 @@
 import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, type HaierSnapshot} from '../haier';
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import type {EzvizSnapshot} from '../ezviz';
+import type {XiaoyiSnapshot} from '../xiaoyi';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {DaikinSnapshot, DiscoveredDaikin} from '../daikin';
 import type {GreeSnapshot, DiscoveredGree} from '../gree';
@@ -136,6 +137,26 @@ export interface EzvizHost {
   closeDevice: () => void;
 }
 
+export interface XiaoyiMediaState {
+  deviceId: string; url?: string; quality?: string; loading: boolean; error?: string;
+}
+
+export interface XiaoyiHost {
+  snapshot: () => XiaoyiSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  login: (mobile: string, code: string) => Promise<void>;
+  sendCode: (mobile: string) => Promise<void>;
+  qrStart: () => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  openDevice: (id: string) => void;
+  closeDevice: () => void;
+  media: () => XiaoyiMediaState | undefined;
+  fetchMedia: (deviceId: string, quality?: string) => Promise<void>;
+}
+
 const onlineBadge = (online: boolean): HTMLElement => element('span', `third-party-status${online ? ' is-online' : ''}`, online ? '在线' : '离线');
 
 /** 卡片上的圆形电源快捷开关，和小米设备卡片右上角的开关一致。 */
@@ -185,9 +206,9 @@ function mideaSummary(device: MideaDevice): string {
 }
 
 /** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost, ecovacs?: EcovacsHost): HTMLElement {
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost, ecovacs?: EcovacsHost, xiaoyi?: XiaoyiHost): HTMLElement {
   const room = element('section', 'third-party-room');
-  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(xiaoyi ? ['小翼管家 / 天翼看家'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
@@ -197,6 +218,7 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
   room.append(haierSection(host));
   if (midea) room.append(mideaSection(midea));
   if (ezviz) room.append(ezvizSection(ezviz));
+  if (xiaoyi) room.append(xiaoyiSection(xiaoyi));
   if (lanCamera) room.append(lanCameraSection(lanCamera));
   if (daikin) room.append(daikinSection(daikin));
   if (gree) room.append(greeSection(gree));
@@ -1086,6 +1108,190 @@ function ecovacsSection(host: EcovacsHost): HTMLElement {
   }
   section.append(grid);
   return section;
+}
+
+
+let xiaoyiLoginOpen = false;
+let xiaoyiLoginMode: 'qr' | 'sms' = 'qr';
+let xiaoyiMobileDraft = '';
+let xiaoyiCodeDraft = '';
+
+function xiaoyiLoginForm(host: XiaoyiHost, state: XiaoyiSnapshot, failure?: string): HTMLElement {
+  if (failure || state.qrImage || state.qrExpired || state.smsSent) xiaoyiLoginOpen = true;
+
+  const qrImg = state.qrImage ? document.createElement('img') : null;
+  if (qrImg && state.qrImage) {
+    qrImg.src = state.qrImage; qrImg.alt = '小翼管家登录二维码'; qrImg.className = 'xiaoyi-qr';
+  }
+  const qrButton = element('button', 'button button-small button-primary', host.busy() ? '正在获取…' : (state.qrImage ? '刷新二维码' : '获取登录二维码'));
+  qrButton.type = 'button'; qrButton.disabled = host.busy();
+  qrButton.addEventListener('click', () => { xiaoyiLoginOpen = true; void host.qrStart(); });
+  const qrPane = element('div', 'xiaoyi-login-pane',
+    qrImg,
+    element('p', 'third-party-hint', state.qrImage ? '请使用天翼看家 / 小翼管家 App 扫描二维码登录。' : '点击获取二维码，再使用天翼看家 / 小翼管家 App 扫码登录。'),
+    state.qrExpired ? element('p', 'third-party-error', '二维码已失效，请刷新。') : null,
+    qrButton);
+
+  const mobile = document.createElement('input');
+  mobile.type = 'tel'; mobile.inputMode = 'numeric'; mobile.autocomplete = 'tel'; mobile.maxLength = 11;
+  mobile.placeholder = '小翼管家绑定手机号'; mobile.className = 'third-party-input'; mobile.value = xiaoyiMobileDraft;
+  mobile.addEventListener('input', () => { xiaoyiMobileDraft = mobile.value.replace(/\D/g, '').slice(0, 11); if (mobile.value !== xiaoyiMobileDraft) mobile.value = xiaoyiMobileDraft; send.disabled = host.busy() || xiaoyiMobileDraft.length !== 11; });
+  const code = document.createElement('input');
+  code.type = 'text'; code.inputMode = 'numeric'; code.autocomplete = 'one-time-code'; code.maxLength = 6;
+  code.placeholder = '6 位短信验证码'; code.className = 'third-party-input'; code.value = xiaoyiCodeDraft;
+  code.addEventListener('input', () => { xiaoyiCodeDraft = code.value.replace(/\D/g, '').slice(0, 6); if (code.value !== xiaoyiCodeDraft) code.value = xiaoyiCodeDraft; });
+  const send = element('button', 'third-party-link', host.busy() ? '发送中…' : '发送验证码');
+  send.type = 'button'; send.disabled = host.busy() || xiaoyiMobileDraft.length !== 11;
+  send.addEventListener('click', () => { xiaoyiLoginOpen = true; void host.sendCode(xiaoyiMobileDraft); });
+  const submit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在登录…' : '登录');
+  submit.type = 'submit'; submit.disabled = host.busy();
+  const smsForm = element('form', 'xiaoyi-sms-form',
+    element('label', 'third-party-field', element('span', '', '手机号'), mobile),
+    element('label', 'third-party-field', element('span', '', '验证码'), code, send),
+    state.smsSent ? element('p', 'third-party-hint xiaoyi-success', '验证码已发送，请输入手机收到的 6 位验证码。') : null,
+    element('p', 'third-party-hint', '使用小翼管家 / 天翼看家绑定手机号登录；令牌只保存在本机。'),
+    failure ? element('p', 'third-party-error', failure) : null,
+    submit);
+  smsForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    xiaoyiLoginOpen = true;
+    void host.login(xiaoyiMobileDraft, xiaoyiCodeDraft);
+  });
+
+  const qrTab = element('button', 'xiaoyi-login-tab', '扫码登录');
+  const smsTab = element('button', 'xiaoyi-login-tab', '短信登录');
+  qrTab.type = 'button'; smsTab.type = 'button';
+  const setMode = (mode: 'qr' | 'sms') => {
+    xiaoyiLoginMode = mode;
+    qrTab.classList.toggle('is-active', mode === 'qr');
+    smsTab.classList.toggle('is-active', mode === 'sms');
+    qrTab.setAttribute('aria-selected', String(mode === 'qr'));
+    smsTab.setAttribute('aria-selected', String(mode === 'sms'));
+    qrPane.hidden = mode !== 'qr';
+    smsForm.hidden = mode !== 'sms';
+  };
+  qrTab.addEventListener('click', () => setMode('qr'));
+  smsTab.addEventListener('click', () => setMode('sms'));
+  qrPane.hidden = xiaoyiLoginMode !== 'qr';
+  smsForm.hidden = xiaoyiLoginMode !== 'sms';
+  qrTab.classList.toggle('is-active', xiaoyiLoginMode === 'qr');
+  smsTab.classList.toggle('is-active', xiaoyiLoginMode === 'sms');
+  qrTab.setAttribute('aria-selected', String(xiaoyiLoginMode === 'qr'));
+  smsTab.setAttribute('aria-selected', String(xiaoyiLoginMode === 'sms'));
+
+  const panel = element('div', 'third-party-login xiaoyi-login', element('div', 'xiaoyi-login-tabs', qrTab, smsTab), qrPane, smsForm);
+  panel.hidden = !xiaoyiLoginOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-xiaoyi'),
+    element('span', 'third-party-login-brand', '小翼管家 / 天翼看家'),
+    element('span', 'third-party-login-action', xiaoyiLoginOpen ? '收起' : '点击登录'),
+    icon('chevron'));
+  toggle.type = 'button'; toggle.setAttribute('aria-expanded', String(xiaoyiLoginOpen));
+  const fold = element('section', `third-party-login-fold${xiaoyiLoginOpen ? ' is-open' : ''}`, toggle, panel);
+  toggle.addEventListener('click', () => {
+    const next = panel.hidden;
+    xiaoyiLoginOpen = next; panel.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击登录';
+    if (next && xiaoyiLoginMode === 'qr' && !state.qrImage && !host.busy()) void host.qrStart();
+  });
+  return fold;
+}
+
+function xiaoyiSection(host: XiaoyiHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-xiaoyi');
+  const snapshot = host.snapshot();
+  if (!snapshot && host.loading()) {
+    section.append(element('p', 'third-party-loading', '正在读取小翼管家设备…'));
+    return section;
+  }
+  const state = snapshot ?? {loggedIn: false, account: null, connected: false, loading: false, error: null, devices: [], qrImage: null, qrExpired: false, smsSent: false};
+  const failure = host.error() ?? state.error ?? undefined;
+  if (!state.loggedIn) {
+    section.append(xiaoyiLoginForm(host, state, failure));
+    return section;
+  }
+  const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '已连接小翼管家云' : '小翼管家云连接未建立');
+  section.append(providerToolbar(`小翼管家 / 天翼看家 · ${state.account ?? '已登录'}`, gateway, host.busy() || state.loading, () => { void host.refresh(); }, () => { void host.logout(); }));
+  if (failure) section.append(element('p', 'third-party-error', failure));
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取小翼管家设备…' : '小翼管家账号下暂无摄像头。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online));
+    const summary = [device.categoryLabel || '天翼看家摄像头', device.ptz ? '支持云台' : '', device.cloudActive ? '云存储' : ''].filter(Boolean).join(' · ');
+    grid.append(cardShell(device, top, device.model || '天翼看家摄像头', summary, false, () => host.openDevice(device.id)));
+  }
+  section.append(grid);
+  return section;
+}
+
+/** 小翼管家摄像头详情：设备信息与实时流地址。 */
+export function xiaoyiDevicePage(host: XiaoyiHost, deviceId: string): HTMLElement {
+  const page = element('section', 'third-party-device-page');
+  const snapshot = host.snapshot();
+  const device = snapshot?.devices.find(item => item.id === deviceId);
+  const back = element('button', 'third-party-back', '返回第三方智能'); back.type = 'button';
+  back.addEventListener('click', () => host.closeDevice());
+  if (!device) {
+    page.append(back, element('p', 'third-party-empty', '没有找到这台小翼管家摄像头，可能已被移除。'));
+    return page;
+  }
+  page.append(
+    element('header', 'third-party-device-head',
+      back,
+      element('div', 'third-party-device-title', element('h2', '', device.name), onlineBadge(device.online), element('span', 'third-party-device-model', device.model || device.categoryLabel))),
+  );
+  const failure = host.error() ?? snapshot?.error ?? undefined;
+  if (failure) page.append(element('p', 'third-party-error', failure));
+  const rows: [string, string][] = [
+    ['类型', device.categoryLabel || '天翼看家摄像头'],
+    ['型号', device.model || '--'],
+    ['设备编号', device.id],
+    ['在线状态', device.online ? '在线' : '离线'],
+    ['固件版本', device.firmware || '--'],
+    ['云台控制', device.ptz ? '支持' : '不支持'],
+    ['云存储', device.cloudActive ? '已开通' : '未开通 / 未知'],
+    ['接入方式', device.legacy ? '小翼管家云（兼容通道）' : '小翼管家云'],
+  ];
+  const box = element('div', 'third-party-section');
+  box.append(element('h3', '', '设备信息'));
+  for (const [label, value] of rows) {
+    box.append(element('div', 'third-party-attr third-party-reading', element('span', 'third-party-attr-label', label), element('span', 'third-party-attr-value', value)));
+  }
+  page.append(box);
+
+  const media = host.media();
+  const current = media?.deviceId === device.id ? media : undefined;
+  const quality = document.createElement('select'); quality.className = 'third-party-select xiaoyi-quality';
+  const high = document.createElement('option'); high.value = '1'; high.textContent = '高清'; quality.append(high);
+  const low = document.createElement('option'); low.value = '0'; low.textContent = '标清'; quality.append(low);
+  if (current?.quality === '0') quality.value = '0';
+  const fetch = element('button', 'button button-small button-primary', current?.loading ? '正在获取…' : (current?.url ? '重新获取' : '获取实时视频地址'));
+  fetch.type = 'button'; fetch.disabled = !!current?.loading;
+  fetch.addEventListener('click', () => { void host.fetchMedia(device.id, quality.value); });
+  const mediaBox = element('div', 'third-party-section xiaoyi-media');
+  mediaBox.append(element('h3', '', '实时视频'));
+  mediaBox.append(element('div', 'third-party-attr', element('span', 'third-party-attr-label', '视频清晰度'), quality), element('div', 'xiaoyi-media-actions', fetch));
+  if (current?.error) mediaBox.append(element('p', 'third-party-error', current.error));
+  if (current?.url) {
+    const input = document.createElement('input'); input.type = 'text'; input.readOnly = true; input.className = 'third-party-input xiaoyi-media-url'; input.value = current.url;
+    const copy = element('button', 'button button-small button-secondary', '复制地址'); copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(current.url!); copy.textContent = '已复制'; }
+      catch { input.focus(); input.select(); try { document.execCommand('copy'); copy.textContent = '已复制'; } catch { /* 保留原按钮文字 */ } }
+      setTimeout(() => { copy.textContent = '复制地址'; }, 1400);
+    });
+    mediaBox.append(element('div', 'xiaoyi-media-url-row', input, copy));
+  }
+  mediaBox.append(element('p', 'third-party-hint', '当前提供天翼看家实时流 RTSP 地址，可复制到支持 RTSP 的播放器/客户端播放；若设备离线或未开通云存储，请先在官方 App 确认。'));
+  page.append(mediaBox);
+  return page;
 }
 
 function ezvizSection(host: EzvizHost): HTMLElement {

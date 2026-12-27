@@ -208,3 +208,18 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 :root[data-theme="dark"] .third-party-pill { background:#ffffff08; }
 :root[data-theme="dark"] .third-party-status.is-online,
 :root[data-theme="dark"] .third-party-reserve-state.is-on { color:#69d5ab; }
+
+.third-party-brand-dot.is-xiaoyi { background:linear-gradient(135deg,#0052d9,#38a3ff); }
+.xiaoyi-login { gap:8px; }
+.xiaoyi-login[hidden], .xiaoyi-login-pane[hidden], .xiaoyi-sms-form[hidden] { display:none; }
+.xiaoyi-login-tabs { display:flex; gap:6px; }
+.xiaoyi-login-tab { flex:1; padding:6px 10px; border:1px solid var(--border-subtle,#e8e8e8); border-radius:9px; background:var(--surface-card,#fff); color:var(--text-secondary,#777); font:inherit; font-size:12px; cursor:pointer; }
+.xiaoyi-login-tab.is-active { border-color:#2f7cf6; color:#2f7cf6; background:#2f7cf614; font-weight:600; }
+.xiaoyi-login-pane, .xiaoyi-sms-form { display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
+.xiaoyi-qr { align-self:center; width:176px; height:176px; object-fit:contain; padding:8px; border-radius:12px; background:#fff; box-shadow:0 0 0 1px var(--border-subtle,#e8e8e8); }
+.xiaoyi-sms-form .third-party-field { width:100%; }
+.xiaoyi-success { color:#189a6c; }
+.xiaoyi-media-actions { display:flex; align-items:center; gap:8px; }
+.xiaoyi-media-url-row { display:flex; gap:8px; align-items:center; margin:8px 0; }
+.xiaoyi-media-url { flex:1; min-width:0; height:34px; font-size:12px; }
+.xiaoyi-quality { height:34px; min-width:96px; }

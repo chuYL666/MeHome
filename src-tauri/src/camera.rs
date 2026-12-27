@@ -20,7 +20,7 @@ mod relay_table;
 pub mod saved_media;
 pub mod startup;
 mod transport;
-mod ts;
+pub(crate) mod ts;
 mod tutk;
 use crate::{
     cloud::Cloud,
@@ -1361,6 +1361,94 @@ impl Sessions {
             rx,
             commands,
             talk_commands,
+            terminal,
+            terminal_delivered: AtomicBool::new(false),
+        });
+        Ok(id)
+    }
+    /// 第三方摄像头（小翼管家 RTSP）复用同一条监控事件队列和前端播放器。
+    /// worker 自行把 MPEG-TS 事件写入 tx；会话的停止、读取、超时和重试沿用现有逻辑。
+    pub fn start_external<F>(
+        &self,
+        home: String,
+        generation: u64,
+        did: String,
+        ticket: u64,
+        worker: F,
+    ) -> Result<String>
+    where
+        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant) -> Result<()>
+            + Send
+            + 'static,
+    {
+        let mut slot = self.0.lock().map_err(|_| AppError::stale())?;
+        if ticket == 0 || self.1.load(Ordering::Acquire) != ticket {
+            return Err(AppError::stale());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let poll = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = queue::channel();
+        let terminal = Arc::new(Mutex::new(None));
+        let worker_terminal = terminal.clone();
+        let (commands, _requests) = sync_channel(1);
+        let started = Instant::now();
+        let worker_stop = stop.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_done = done.clone();
+        let worker_poll = poll.clone();
+        let last_frame = Arc::new(AtomicU64::new(0));
+        let authenticated = Arc::new(AtomicU64::new(0));
+        let worker_frame = last_frame.clone();
+        let worker_authenticated = authenticated.clone();
+        let log_did = did.clone();
+        std::thread::spawn(move || {
+            let result = worker(
+                &tx,
+                &worker_stop,
+                &worker_poll,
+                &worker_frame,
+                &worker_authenticated,
+                started,
+            );
+            let ended = match result {
+                Ok(()) => {
+                    crate::monitor_log::write("worker", format!("did={log_did} external stopped cleanly"));
+                    Event::state("stopped")
+                }
+                Err(error) => {
+                    crate::monitor_log::write(
+                        "worker",
+                        format!(
+                            "did={log_did} external ended kind={} retryable={} msg={}",
+                            error.kind, error.retryable, error.message
+                        ),
+                    );
+                    Event {
+                        error: Some(error),
+                        ..Event::state("error")
+                    }
+                }
+            };
+            if let Ok(mut terminal) = worker_terminal.lock() {
+                *terminal = Some(ended);
+            }
+            worker_done.store(true, Ordering::Release);
+        });
+        *slot = Some(Session {
+            id: id.clone(),
+            home,
+            generation,
+            did,
+            stop,
+            done,
+            poll,
+            last_frame,
+            authenticated,
+            started,
+            rx,
+            commands,
+            talk_commands: None,
             terminal,
             terminal_delivered: AtomicBool::new(false),
         });

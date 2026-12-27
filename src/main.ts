@@ -59,7 +59,7 @@ import {speakerPage} from './ui/speaker-page';
 import {mountMusicPanel} from './ui/music-panel';
 import {titlebarIcon} from './ui/titlebar-icon';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
-import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage} from './ui/third-party-panel';
+import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage,xiaoyiDevicePage} from './ui/third-party-panel';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
 import {daikinAdd as daikinAddApi,daikinControl as daikinControlApi,daikinDiscover as daikinDiscoverApi,daikinRefresh as daikinRefreshApi,daikinRemove as daikinRemoveApi,daikinSnapshot as daikinSnapshotApi,listenDaikinChanged,type DaikinSnapshot,type DiscoveredDaikin} from './daikin';
 import {greeAdd as greeAddApi,greeControl as greeControlApi,greeDiscover as greeDiscoverApi,greeRefresh as greeRefreshApi,greeRemove as greeRemoveApi,greeSnapshot as greeSnapshotApi,listenGreeChanged,type GreeSnapshot,type DiscoveredGree} from './gree';
@@ -68,6 +68,7 @@ import {narwalAdd as narwalAddApi,narwalControl as narwalControlApi,narwalRefres
 import {panasonicTvAdd as panasonicTvAddApi,panasonicTvControl as panasonicTvControlApi,panasonicTvRefresh as panasonicTvRefreshApi,panasonicTvRemove as panasonicTvRemoveApi,panasonicTvSnapshot as panasonicTvSnapshotApi,listenPanasonicTvChanged,type PanasonicTvSnapshot,type PanasonicTvAction} from './panasonic-tv';
 import {ecovacsLogin as ecovacsLoginApi,ecovacsLogout as ecovacsLogoutApi,ecovacsRefresh as ecovacsRefreshApi,ecovacsControl as ecovacsControlApi,ecovacsSnapshot as ecovacsSnapshotApi,listenEcovacsChanged,type EcovacsSnapshot,type EcovacsAction} from './ecovacs';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
+import {xiaoyiSnapshot as xiaoyiSnapshotApi, xiaoyiRefresh as xiaoyiRefreshApi, xiaoyiLogin as xiaoyiLoginApi, xiaoyiLogout as xiaoyiLogoutApi, xiaoyiSendCode as xiaoyiSendCodeApi, xiaoyiQrStart as xiaoyiQrStartApi, xiaoyiQrPoll as xiaoyiQrPollApi, xiaoyiMediaUrl as xiaoyiMediaUrlApi, listenXiaoyiChanged, type XiaoyiSnapshot, isXiaoyiWallDid, xiaoyiWallCode, xiaoyiWallDevices} from './xiaoyi';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
@@ -674,7 +675,7 @@ export class App {
   private haierBusy=false;
   private haierError?:string;
   private thirdPartyDeviceId?:string;
-  private thirdPartyProvider?:'haier'|'midea'|'ezviz';
+  private thirdPartyProvider?:'haier'|'midea'|'ezviz'|'xiaoyi';
   // 第三方智能 · 科沃斯 ECOVACS：云账号快照、登录与控制忙态。
   private ecovacs?:EcovacsSnapshot;
   private ecovacsLoading=false;
@@ -691,6 +692,15 @@ export class App {
   private ezvizLoading=false;
   private ezvizBusy=false;
   private ezvizError?:string;
+  // 第三方智能 · 小翼管家 / 天翼看家：账号快照、扫码/短信登录忙态与实时流地址。
+  private xiaoyi?:XiaoyiSnapshot;
+  private xiaoyiLoading=false;
+  private xiaoyiBusy=false;
+  private xiaoyiError?:string;
+  private xiaoyiQrTimer?:ReturnType<typeof setInterval>;
+  private xiaoyiQrPolling=false;
+  private xiaoyiAutoRefreshing=false;
+  private xiaoyiMedia?:{deviceId:string;url?:string;quality?:string;loading:boolean;error?:string};
   // 第三方智能 · 萤石/海康局域网摄像头。
   private lanCameras?:LanCameraSnapshot;
   private lanCameraLoading=false;
@@ -835,7 +845,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.musicTimer,this.mideaTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.musicTimer,this.mideaTimer,this.xiaoyiQrTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.gridTimer,this.dashboardHistoryRetry,this.greetingTimer,this.weatherTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -869,6 +879,7 @@ export class App {
         listenMideaChanged(()=>{void this.loadMidea(false);}),
         listenEcovacsChanged(()=>{void this.loadEcovacs(false);}),
         listenEzvizChanged(()=>{void this.loadEzviz(false);}),
+        listenXiaoyiChanged(()=>{void this.loadXiaoyi(false);}),
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
         listenDaikinChanged(()=>{void this.loadDaikin(false);}),
         listenGreeChanged(()=>{void this.loadGree(false);}),
@@ -888,6 +899,7 @@ export class App {
       void this.loadMidea(true);
       void this.loadEcovacs(true);
       void this.loadEzviz(true);
+      void this.loadXiaoyi(true);
       void this.loadLanCameras(true);
       void this.loadDaikin(true);
       void this.loadGree(true);
@@ -1576,7 +1588,7 @@ export class App {
     addRoomTab('@scenes','场景',()=>{void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());});
     addRoomTab('*','全屋');
     // 第三方智能（海尔智家、美的美居等）紧跟「全屋」之后，和房间标签放在同一排，不用横向滚动就能看到。
-    addRoomTab('@third-party','第三方智能',()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;void this.loadHaier(true);void this.loadMidea(true);void this.loadEcovacs(true);void this.loadEzviz(true);void this.loadLanCameras(true);void this.loadDaikin(true);void this.loadGree(true);void this.loadTclAc(true);void this.loadNarwal(true);void this.loadPanasonicTv(true);});
+    addRoomTab('@third-party','第三方智能',()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;void this.loadHaier(true);void this.loadMidea(true);void this.loadEcovacs(true);void this.loadEzviz(true);void this.loadXiaoyi(true);void this.loadLanCameras(true);void this.loadDaikin(true);void this.loadGree(true);void this.loadTclAc(true);void this.loadNarwal(true);void this.loadPanasonicTv(true);});
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) addRoomTab(room.id,room.name);
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) addRoomTab('?','未分配');
     // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式。
@@ -1789,6 +1801,131 @@ export class App {
       sendCode:()=>this.ezvizSendCode(),logout:()=>this.ezvizLogout(),refresh:()=>this.ezvizRefresh(),
       openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='ezviz';this.render();},
       closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+    };
+  }
+  /** 第三方智能 · 小翼管家 / 天翼看家：读取快照、扫码/短信登录、退出、刷新与取流。 */
+  private async loadXiaoyi(force=false):Promise<void>{
+    if(!isTauri()||this.xiaoyiLoading||this.disposed)return;
+    this.xiaoyiLoading=true;
+    try{
+      const next=await xiaoyiSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.xiaoyi);
+      this.xiaoyi=next;
+      if(changed){
+        this.patchDashboard();
+        if(this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+        else if(this.roomId!=='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+      }
+      if(next.loggedIn&&!next.connected&&!next.loading&&!next.error&&!this.xiaoyiAutoRefreshing){
+        this.xiaoyiAutoRefreshing=true;
+        void xiaoyiRefreshApi().then(refreshed=>{
+          const changed=JSON.stringify(refreshed)!==JSON.stringify(this.xiaoyi);
+          this.xiaoyi=refreshed;if(refreshed.error)this.xiaoyiError=refreshed.error;
+          if(changed){this.patchDashboard();if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();}
+        }).catch(()=>{}).finally(()=>{this.xiaoyiAutoRefreshing=false;});
+      }
+    }catch{/* 小翼管家账号读取失败不影响其他设备。 */}
+    finally{this.xiaoyiLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.xiaoyi&&!this.context)this.render();
+  }
+  private async xiaoyiSendCode(mobile:string):Promise<void>{
+    if(this.xiaoyiBusy)return;
+    if(!/^\d{11}$/.test(mobile)){this.xiaoyiError='请输入正确的 11 位手机号。';this.render();return;}
+    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.render();
+    try{
+      this.xiaoyi=await xiaoyiSendCodeApi(mobile);
+      if(this.xiaoyi.error)this.xiaoyiError=this.xiaoyi.error;
+    }catch(error){this.xiaoyiError=normalizeError(error).message;}
+    finally{this.xiaoyiBusy=false;this.render();}
+  }
+  private async xiaoyiLogin(mobile:string,code:string):Promise<void>{
+    if(this.xiaoyiBusy)return;
+    if(!mobile||!code){this.xiaoyiError='请输入手机号和短信验证码。';this.render();return;}
+    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.render();
+    try{
+      const next=await xiaoyiLoginApi(mobile,code);
+      this.xiaoyi=next;
+      if(next.error)this.xiaoyiError=next.error;
+      if(next.loggedIn){this.stopXiaoyiQrPoll();this.xiaoyiError=undefined;}
+    }catch(error){
+      this.xiaoyiError=normalizeError(error).message;
+      try{this.xiaoyi=await xiaoyiSnapshotApi();}catch{/* 保留错误提示。 */}
+    }
+    finally{this.xiaoyiBusy=false;this.render();}
+  }
+  private async xiaoyiQrStart():Promise<void>{
+    if(this.xiaoyiBusy)return;
+    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.stopXiaoyiQrPoll();this.render();
+    try{
+      const next=await xiaoyiQrStartApi();
+      this.xiaoyi=next;
+      if(next.qrImage){this.startXiaoyiQrPoll();}else if(next.error){this.xiaoyiError=next.error;}
+    }catch(error){this.xiaoyiError=normalizeError(error).message;}
+    finally{this.xiaoyiBusy=false;this.render();}
+  }
+  private startXiaoyiQrPoll():void{
+    this.stopXiaoyiQrPoll();
+    this.xiaoyiQrTimer=setInterval(()=>{void this.pollXiaoyiQr();},2000);
+  }
+  private stopXiaoyiQrPoll():void{
+    if(this.xiaoyiQrTimer){clearInterval(this.xiaoyiQrTimer);this.xiaoyiQrTimer=undefined;}
+  }
+  private async pollXiaoyiQr():Promise<void>{
+    if(this.xiaoyiQrPolling||this.disposed)return;
+    this.xiaoyiQrPolling=true;
+    try{
+      const result=await xiaoyiQrPollApi();
+      this.xiaoyi=result.snapshot;
+      if(result.status==='success'){this.stopXiaoyiQrPoll();this.xiaoyiError=undefined;}
+      else if(result.status==='expired'){this.stopXiaoyiQrPoll();this.xiaoyiError=result.error??'二维码已失效，请刷新。';}
+      else if(result.snapshot.error){this.xiaoyiError=result.snapshot.error;}
+      if(this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }catch(error){
+      this.stopXiaoyiQrPoll();this.xiaoyiError=normalizeError(error).message;
+      if(this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+    }finally{this.xiaoyiQrPolling=false;}
+  }
+  private async xiaoyiLogout():Promise<void>{
+    if(this.xiaoyiBusy)return;
+    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.stopXiaoyiQrPoll();
+    if(this.thirdPartyProvider==='xiaoyi'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.xiaoyiMedia=undefined;}
+    this.render();
+    try{this.xiaoyi=await xiaoyiLogoutApi();}
+    catch(error){this.xiaoyiError=normalizeError(error).message;}
+    finally{this.xiaoyiBusy=false;this.render();}
+  }
+  private async xiaoyiRefresh():Promise<void>{
+    if(this.xiaoyiBusy)return;
+    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.render();
+    try{
+      const next=await xiaoyiRefreshApi();
+      this.xiaoyi=next;if(next.error)this.xiaoyiError=next.error;
+    }catch(error){this.xiaoyiError=normalizeError(error).message;}
+    finally{this.xiaoyiBusy=false;this.render();}
+  }
+  private async xiaoyiFetchMedia(deviceId:string,quality?:string):Promise<void>{
+    this.xiaoyiMedia={deviceId,quality,loading:true};
+    this.render();
+    try{
+      const result=await xiaoyiMediaUrlApi(deviceId,quality);
+      this.xiaoyiMedia={deviceId,url:result.url,quality:result.quality,loading:false};
+    }catch(error){this.xiaoyiMedia={deviceId,quality,loading:false,error:normalizeError(error).message};}
+    finally{this.render();}
+  }
+  /** 从看板「监控」清单打开小翼管家摄像头详情。 */
+  private openXiaoyiCamera(id:string):void{
+    this.thirdPartyProvider='xiaoyi';this.thirdPartyDeviceId=id;this.xiaoyiMedia=undefined;
+    this.chooseRoom('@third-party',()=>{void this.loadXiaoyi(true);});
+  }
+  private xiaoyiHost(){
+    return {
+      snapshot:()=>this.xiaoyi,loading:()=>this.xiaoyiLoading,busy:()=>this.xiaoyiBusy,error:()=>this.xiaoyiError,
+      login:(mobile:string,code:string)=>this.xiaoyiLogin(mobile,code),
+      sendCode:(mobile:string)=>this.xiaoyiSendCode(mobile),
+      qrStart:()=>this.xiaoyiQrStart(),logout:()=>this.xiaoyiLogout(),refresh:()=>this.xiaoyiRefresh(),
+      openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='xiaoyi';this.xiaoyiMedia=undefined;this.render();},
+      closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.xiaoyiMedia=undefined;this.render();},
+      media:()=>this.xiaoyiMedia,fetchMedia:(deviceId:string,quality?:string)=>this.xiaoyiFetchMedia(deviceId,quality),
     };
   }
   /** 第三方智能 · 萤石/海康局域网摄像头：读取列表、添加、检测、删除与 ONVIF 发现。 */
@@ -2174,9 +2311,10 @@ export class App {
     if(this.thirdPartyDeviceId){
       if(this.thirdPartyProvider==='midea')return mideaDevicePage(this.mideaHost(),this.thirdPartyDeviceId);
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
+      if(this.thirdPartyProvider==='xiaoyi')return xiaoyiDevicePage(this.xiaoyiHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost(),this.tclAcHost(),this.narwalHost(),this.panasonicTvHost(),this.ecovacsHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.daikinHost(),this.greeHost(),this.tclAcHost(),this.narwalHost(),this.panasonicTvHost(),this.ecovacsHost(),this.xiaoyiHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');
@@ -2513,6 +2651,10 @@ export class App {
     // 否则首页入口卡会少算一台（看板 6 台、卡片 5 台这种对不上的情况）。
     for(const entry of this.sharedDeviceEntries()){
       if(monitorEligible(entry.device)&&!devices.some(device=>device.did===entry.device.did))devices.push(entry.device);
+    }
+    // 已登录的小翼管家摄像头也归入看板「监控」与九宫格名单（后端由虚拟家庭 xiaoyi-home 提供实时流）。
+    for(const device of xiaoyiWallDevices(this.xiaoyi)){
+      if(monitorEligible(device)&&!devices.some(item=>item.did===device.did))devices.push(device);
     }
     return devices;
   }
@@ -2945,7 +3087,7 @@ export class App {
   }
   private dashboardView():HTMLElement|undefined{
    const snapshot=this.snapshot;
-   if(!snapshot||!snapshot.devices.length)return;
+   if(!snapshot)return;
    this.loadCameraAlertScope();this.loadApplianceAlertScope();
     // 共享设备也进看板：统计、品类清单、监控数量都按和自己家庭一样的逻辑走。
     const shared=this.sharedDeviceEntries();
@@ -2976,7 +3118,7 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{if(isXiaoyiWallDid(did)){this.openXiaoyiCamera(xiaoyiWallCode(did));return;}const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,

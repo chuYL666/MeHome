@@ -22,6 +22,8 @@ mod ezviz;
 mod gree;
 mod haier;
 mod lan_camera;
+mod xiaoyi;
+mod xiaoyi_wall;
 mod midea;
 mod narwal;
 mod panasonic_tv;
@@ -1502,6 +1504,7 @@ mod desktop {
                 crate::daikin::install(app.handle());
                 crate::ecovacs::install(app.handle());
                 crate::ezviz::install(app.handle());
+                crate::xiaoyi::install(app.handle());
                 crate::gree::install(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
@@ -1688,6 +1691,14 @@ mod desktop {
                 crate::ezviz::ezviz_send_code,
                 crate::ezviz::ezviz_logout,
                 crate::ezviz::ezviz_refresh,
+                crate::xiaoyi::xiaoyi_snapshot,
+                crate::xiaoyi::xiaoyi_refresh,
+                crate::xiaoyi::xiaoyi_send_code,
+                crate::xiaoyi::xiaoyi_login,
+                crate::xiaoyi::xiaoyi_qr_start,
+                crate::xiaoyi::xiaoyi_qr_poll,
+                crate::xiaoyi::xiaoyi_logout,
+                crate::xiaoyi::xiaoyi_media_url,
                 crate::gree::gree_snapshot,
                 crate::gree::gree_refresh,
                 crate::gree::gree_discover,
