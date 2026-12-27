@@ -1,10 +1,10 @@
 {
-  "version": "1.3.39",
-  "notes": "单路摄像头页与存储卡回放页照官方米家改版：返回条 + 16:9 画面 + 圆形图标行 + 功能卡片，回放页带日期翻页、24 小时时间轴与两列缩略图网格，播过的片段自动抓帧当封面。",
-  "assetName": "mijia-android-1.3.39-arm64.apk",
-  "mirrorUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.39-arm64.apk",
-  "mirrorPagesUrl": "https://chuyl666.github.io/fcbox-download/gh/mijia-android-1.3.39-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/miHome-win/releases/download/android-v1.3.39/mijia-android-1.3.39-arm64.apk",
-  "size": 13029136,
-  "sha256": "3a47fe469039de834cc8bf0f3328733bfe8417719a33e3566e694f97ae271765"
+  "version": "1.3.45",
+  "notes": "底部导航新增「第三方」页：支持接入小翼管家（短信验证码登录）与移动和家亲 / 移动爱家（密码或短信验证码登录），登录后自动列出摄像头在线状态。小翼管家与和家亲摄像头自动并入九宫格监控，可直接显示实时画面；小翼管家支持监听声音与「流畅 / 高清」画质切换（已修正档位颠倒），和家亲为只读直播画面。",
+  "assetName": "mijia-android-1.3.45-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
+  "size": 14336940,
+  "sha256": "96727665bb1ae43da9cfbc86dae0287d5691a1d3384fd4048c66c77cd94aeafb"
 }
