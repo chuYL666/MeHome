@@ -2027,12 +2027,16 @@ export class App {
     }catch(error){this.hejiaqinError=normalizeError(error).message;}
     finally{this.hejiaqinBusy=false;this.render();}
   }
-  /** 在九宫格中直接打开和家亲摄像头实时画面。 */
-  private openHejiaqinLive(id:string):void{
-    requestMonitorCameraFocus(hejiaqinWallDid(id));
+  /** 在看板监控清单点击任意摄像头后，打开监控墙并直接放大到它的实时画面。 */
+  private openMonitorLive(did:string):void{
+    requestMonitorCameraFocus(did);
     void this.beginMonitor(this.preferences.view?.monitorAllHomes??false);
   }
-  /** 从看板「监控」清单进入和家亲摄像头详情。 */
+  /** 和家亲摄像头详情页的「在九宫格中查看实时画面」入口。 */
+  private openHejiaqinLive(id:string):void{
+    this.openMonitorLive(hejiaqinWallDid(id));
+  }
+  /** 从看板「在线设备」等普通清单进入和家亲摄像头详情；监控清单走 openMonitorLive 直达画面。 */
   private openHejiaqinCamera(id:string):void{
     this.thirdPartyProvider='hejiaqin';this.thirdPartyDeviceId=id;
     this.chooseRoom('@third-party',()=>{void this.loadHejiaqin(true);});
@@ -3240,7 +3244,7 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{if(isXiaoyiWallDid(did)){this.openXiaoyiCamera(xiaoyiWallCode(did));return;}if(isHejiaqinWallDid(did)){this.openHejiaqinCamera(hejiaqinWallCode(did));return;}const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onOpenMonitor:did=>{requestMonitorCameraFocus(did);void this.beginMonitor(this.preferences.view?.monitorAllHomes??false);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{if(isXiaoyiWallDid(did)){this.openXiaoyiCamera(xiaoyiWallCode(did));return;}if(isHejiaqinWallDid(did)){this.openHejiaqinCamera(hejiaqinWallCode(did));return;}const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onOpenMonitor:did=>this.openMonitorLive(did),onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,
