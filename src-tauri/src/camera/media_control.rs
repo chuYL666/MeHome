@@ -69,6 +69,35 @@ pub fn features(model: &str) -> Features {
     features_for(model, None)
 }
 pub fn device_features(device: &crate::models::Device) -> Features {
+    if device.model == crate::xiaoyi::WALL_MODEL {
+        return Features {
+            qualities: vec![
+                Quality { id: "sd", label: "流畅", wire_value: 1 },
+                Quality { id: "hd", label: "高清", wire_value: 2 },
+            ],
+            listen: true,
+            talk: false,
+            ptz: false,
+            playback: false,
+            care: false,
+            reason: None,
+            lenses: None,
+            talk_format: None,
+        };
+    }
+    if device.model == crate::hejiaqin::WALL_MODEL {
+        return Features {
+            qualities: Vec::new(),
+            listen: false,
+            talk: false,
+            ptz: false,
+            playback: false,
+            care: false,
+            reason: None,
+            lenses: None,
+            talk_format: None,
+        };
+    }
     let mut result = features_for(&device.model, device.firmware_version.as_deref());
     if device.shared_read_only {
         result.talk = false;

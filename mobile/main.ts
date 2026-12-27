@@ -46,10 +46,12 @@ const screens = {
   login: el('login'),
   wall: el('wall'),
   dash: el('dash'),
+  third: el('third'),
   heater: el('heater'),
   empty: el('empty'),
 };
 let haierScreenVisible = false;
+let thirdScreenVisible = false;
 
 function show(name) {
   for (const key of Object.keys(screens)) {
@@ -57,13 +59,14 @@ function show(name) {
   }
   // 登录页/空态不显示主导航，只有进入监控、看板或热水器后才出现。
   const tabs = el('tabs');
-  const tabbed = name === 'wall' || name === 'dash' || name === 'heater';
+  const tabbed = name === 'wall' || name === 'dash' || name === 'third' || name === 'heater';
   if (tabs) tabs.classList.toggle('hidden', !tabbed);
-  for (const key of ['wall', 'dash', 'heater']) {
+  for (const key of ['wall', 'dash', 'third', 'heater']) {
     const tab = el(`tab-${key}`);
     if (tab) tab.classList.toggle('is-active', name === key);
   }
   haierScreenVisible = name === 'heater';
+  thirdScreenVisible = name === 'third';
 }
 
 // 监控墙分屏档位：4 / 9 / 16 / 25 / 36，排布与桌面端一致。
@@ -278,6 +281,8 @@ class Tile {
     this.talking = false;
     this.ptzSupported = false;
     this.playbackSupported = false;
+    this.listenSupported = true;
+    this.talkSupported = true;
     this.talkFormat = undefined;
     this.playbackMode = false;
     // 放大页的方向盘默认收起，点圆形「云台」图标才展开，画面不被按键占着。
@@ -973,7 +978,13 @@ class Tile {
       : undefined;
     this.ptzSupported = lens ? Boolean(lens.ptz) : Boolean(features.ptz);
     this.playbackSupported = Boolean(features.playback);
+    this.listenSupported = features.listen !== false;
+    this.talkSupported = Boolean(features.talk);
     this.talkFormat = features.talkFormat;
+    if (!this.listenSupported && !this.audioMuted) {
+      this.audioMuted = true;
+      this.paintSound();
+    }
     this.paintPad();
   }
 
@@ -987,6 +998,9 @@ class Tile {
     if (this.cardsNode) this.cardsNode.classList.toggle('hidden', !open || theater);
     if (this.qualityCardNode) this.qualityCardNode.classList.toggle('hidden', !this.qualities.length);
     if (this.recNode) this.recNode.classList.toggle('hidden', !this.playbackSupported);
+    if (this.soundNode) this.soundNode.classList.toggle('hidden', !this.listenSupported);
+    if (this.micNode) this.micNode.classList.toggle('hidden', !this.talkSupported);
+    if (this.hdNode) this.hdNode.classList.toggle('hidden', !this.qualities.length);
     if (!open && this.clipsNode) {
       this.clipsNode.classList.add('hidden');
       this.root.classList.remove('clips-open', 'playing');
@@ -1562,6 +1576,7 @@ class Tile {
   }
 
   toggleTalk() {
+    if (!this.talkSupported) return;
     if (!this.talkHook) return;
     this.talking = !this.talking;
     if (this.micNode) this.micNode.classList.toggle('on', this.talking);
@@ -1600,6 +1615,7 @@ class Tile {
   }
 
   toggleAudio() {
+    if (!this.listenSupported) return;
     this.audioMuted = !this.audioMuted;
     this.audioNext = 0;
     this.audioPackets = 0;
@@ -2696,14 +2712,24 @@ async function enterWall() {
   }
   currentHomeId = homes[0].id;
   fillHomes(homes);
+  await loadThirdSnapshots();
   show('wall');
   await loadHome(homes[0].id);
 }
 
-async function loadHome(homeId) {
+let activeThirdProvider = '';
+let wallThirdSignature = '';
+let wallLoadedKey = '';
+
+async function loadHome(homeId, provider = '') {
   currentHomeId = homeId;
+  activeThirdProvider = provider || '';
+  const clearButton = el('provider-clear');
+  if (clearButton) clearButton.classList.toggle('hidden', !activeThirdProvider);
   wall.close();
-  const devices = await invoke('mobile_cameras', { homeId });
+  const devices = activeThirdProvider
+    ? await invoke('mobile_third_party_devices', { provider: activeThirdProvider })
+    : await invoke('mobile_cameras', { homeId });
   const online = devices.filter((device) => device.online);
   const candidates = online.length ? online : devices;
   // 档位决定格子排布（与桌面端一致）；实际接入路数不超过后端解码上限 25。
@@ -2724,6 +2750,8 @@ async function loadHome(homeId) {
   // 监控墙起流的同时后台预热看板清单，切到看板就不用再等云端。
   void invoke('mobile_overview', { homeId, force: false }).catch(() => {});
   await wall.open(homeId, chosen);
+  wallThirdSignature = thirdSignature();
+  wallLoadedKey = `${homeId}|${activeThirdProvider}`;
 }
 
 // ── 数据看板：五张统计卡 + 在线/离线筛选 ────────────────────────────────
@@ -3584,6 +3612,367 @@ async function openHeater() {
   if (haierSnapshot?.loggedIn) void refreshHaier(false);
 }
 
+/* ---------- 第三方摄像头：小翼管家 / 和家亲 ---------- */
+const thirdSnapshot = {
+  xiaoyi: { loggedIn: false, account: '', connected: false, loading: false, error: '', devices: [], smsSent: false },
+  hejiaqin: { loggedIn: false, account: '', connected: false, loading: false, error: '', devices: [], smsSent: false },
+};
+const thirdBusy = { xiaoyi: '', hejiaqin: '' };
+const thirdLocalError = { xiaoyi: '', hejiaqin: '' };
+const thirdForm = {
+  xiaoyiMobile: '', xiaoyiCode: '',
+  hejiaqinPhone: '', hejiaqinCode: '', hejiaqinPassword: '',
+};
+let hejiaqinLoginMode = 'password';
+let thirdEventTimer = 0;
+
+function node(tag, className, text) {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (text !== undefined) item.textContent = text;
+  return item;
+}
+
+function normalizeThirdSnapshot(provider, raw) {
+  const value = raw && typeof raw === 'object' ? raw : {};
+  return {
+    loggedIn: Boolean(value.loggedIn),
+    account: value.account ? String(value.account) : '',
+    connected: Boolean(value.connected),
+    loading: Boolean(value.loading),
+    error: value.error ? String(value.error) : '',
+    devices: Array.isArray(value.devices) ? value.devices : [],
+    smsSent: Boolean(value.smsSent),
+  };
+}
+
+function thirdSignature() {
+  const part = (provider) => {
+    const snap = thirdSnapshot[provider];
+    return `${snap.loggedIn ? 1 : 0}:${snap.devices.map((device) => `${device.id}:${device.online ? 1 : 0}`).join(',')}`;
+  };
+  return `${part('xiaoyi')}|${part('hejiaqin')}`;
+}
+
+async function loadThirdSnapshots() {
+  const [xiaoyi, hejiaqin] = await Promise.all([
+    invoke('xiaoyi_snapshot').catch(() => null),
+    invoke('hejiaqin_snapshot').catch(() => null),
+  ]);
+  if (xiaoyi) thirdSnapshot.xiaoyi = normalizeThirdSnapshot('xiaoyi', xiaoyi);
+  if (hejiaqin) thirdSnapshot.hejiaqin = normalizeThirdSnapshot('hejiaqin', hejiaqin);
+}
+
+function thirdMessage(provider) {
+  const snap = thirdSnapshot[provider];
+  const busy = thirdBusy[provider];
+  const local = thirdLocalError[provider];
+  if (local) return local;
+  if (snap.error) return snap.error;
+  if (busy === 'send') return '正在发送验证码…';
+  if (busy === 'login' || busy === 'password') return '正在登录…';
+  if (busy === 'refresh') return '正在同步摄像头清单…';
+  if (snap.smsSent && !snap.loggedIn) return '验证码已发送，请查收短信。';
+  return '';
+}
+
+function bindThirdInput(key, placeholder, type = 'text', inputmode = 'text') {
+  const input = node('input', 'field');
+  input.type = type;
+  input.inputMode = inputmode;
+  input.placeholder = placeholder;
+  input.autocomplete = type === 'password' ? 'current-password' : 'off';
+  input.value = thirdForm[key] || '';
+  input.addEventListener('input', () => { thirdForm[key] = input.value; });
+  return input;
+}
+
+async function thirdAction(provider, kind, action) {
+  if (thirdBusy[provider]) return;
+  thirdBusy[provider] = kind;
+  thirdLocalError[provider] = '';
+  if (thirdScreenVisible) renderThird();
+  try {
+    const raw = await action();
+    if (raw) thirdSnapshot[provider] = normalizeThirdSnapshot(provider, raw);
+    if (kind === 'login' || kind === 'password') {
+      if (provider === 'xiaoyi') {
+        thirdForm.xiaoyiCode = '';
+      } else {
+        thirdForm.hejiaqinCode = '';
+        thirdForm.hejiaqinPassword = '';
+      }
+    }
+  } catch (error) {
+    thirdLocalError[provider] = String(error?.message || error);
+  } finally {
+    thirdBusy[provider] = '';
+    if (thirdScreenVisible) renderThird();
+    syncWallAfterThirdChange();
+  }
+}
+
+function validatePhone(value) {
+  return /^\d{11}$/.test(String(value || '').trim());
+}
+
+function xiaoyiSendCode() {
+  const mobile = String(thirdForm.xiaoyiMobile || '').trim();
+  if (!validatePhone(mobile)) {
+    thirdLocalError.xiaoyi = '请输入 11 位手机号。';
+    renderThird();
+    return;
+  }
+  void thirdAction('xiaoyi', 'send', () => invoke('xiaoyi_send_code', { mobile }));
+}
+
+function xiaoyiLogin() {
+  const mobile = String(thirdForm.xiaoyiMobile || '').trim();
+  const code = String(thirdForm.xiaoyiCode || '').trim();
+  if (!validatePhone(mobile)) {
+    thirdLocalError.xiaoyi = '请输入 11 位手机号。';
+    renderThird();
+    return;
+  }
+  if (!code) {
+    thirdLocalError.xiaoyi = '请输入短信验证码。';
+    renderThird();
+    return;
+  }
+  void thirdAction('xiaoyi', 'login', () => invoke('xiaoyi_login', { mobile, code }));
+}
+
+function hejiaqinSendCode() {
+  const phone = String(thirdForm.hejiaqinPhone || '').trim();
+  if (!validatePhone(phone)) {
+    thirdLocalError.hejiaqin = '请输入 11 位手机号。';
+    renderThird();
+    return;
+  }
+  void thirdAction('hejiaqin', 'send', () => invoke('hejiaqin_send_code', { phone }));
+}
+
+function hejiaqinLogin() {
+  const phone = String(thirdForm.hejiaqinPhone || '').trim();
+  if (!validatePhone(phone)) {
+    thirdLocalError.hejiaqin = '请输入 11 位手机号。';
+    renderThird();
+    return;
+  }
+  if (hejiaqinLoginMode === 'password') {
+    const password = String(thirdForm.hejiaqinPassword || '');
+    if (!password) {
+      thirdLocalError.hejiaqin = '请输入登录密码。';
+      renderThird();
+      return;
+    }
+    void thirdAction('hejiaqin', 'password', () => invoke('hejiaqin_password_login', { phone, password }));
+  } else {
+    const code = String(thirdForm.hejiaqinCode || '').trim();
+    if (!code) {
+      thirdLocalError.hejiaqin = '请输入短信验证码。';
+      renderThird();
+      return;
+    }
+    void thirdAction('hejiaqin', 'login', () => invoke('hejiaqin_login', { phone, code }));
+  }
+}
+
+function thirdCodeRow(provider, key, busyKind) {
+  const row = node('div', 'third-code-row');
+  const input = bindThirdInput(key, '短信验证码', 'text', 'numeric');
+  input.maxLength = 8;
+  row.append(input);
+  const send = node('button', 'outlined third-send',
+    thirdBusy[provider] === busyKind ? '发送中…' : thirdSnapshot[provider].smsSent ? '重新发送' : '发送验证码');
+  send.type = 'button';
+  send.disabled = Boolean(thirdBusy[provider]);
+  send.addEventListener('click', () => { provider === 'xiaoyi' ? xiaoyiSendCode() : hejiaqinSendCode(); });
+  row.append(send);
+  return row;
+}
+
+function thirdCard(provider) {
+  const snap = thirdSnapshot[provider];
+  const busy = Boolean(thirdBusy[provider]);
+  const section = node('section', 'third-brand');
+  const head = node('div', 'third-brand-head');
+  head.append(
+    node('span', `third-brand-icon${provider === 'hejiaqin' ? ' hejiaqin' : ''}`, provider === 'xiaoyi' ? '翼' : '亲'),
+  );
+  const titles = node('div', 'third-brand-head-text');
+  titles.append(
+    node('h2', '', provider === 'xiaoyi' ? '小翼管家 / 天翼看家' : '和家亲 / 移动爱家'),
+    node('span', 'supporting', snap.loggedIn ? (snap.account || '已登录') : '未登录'),
+  );
+  head.append(titles);
+  if (snap.loggedIn) {
+    const actions = node('div', 'third-brand-head-actions');
+    const refresh = node('button', 'third-mini', thirdBusy[provider] === 'refresh' ? '同步中' : '刷新');
+    refresh.type = 'button';
+    refresh.disabled = busy;
+    refresh.addEventListener('click', () => {
+      void thirdAction(provider, 'refresh', () => invoke(`${provider}_refresh`));
+    });
+    const logout = node('button', 'third-mini', '退出');
+    logout.type = 'button';
+    logout.disabled = busy;
+    logout.addEventListener('click', () => {
+      void thirdAction(provider, 'logout', () => invoke(`${provider}_logout`));
+    });
+    actions.append(refresh, logout);
+    head.append(actions);
+  }
+  section.append(head);
+
+  const message = thirdMessage(provider);
+  if (message) {
+    section.append(node('p', provider === 'xiaoyi' ? 'third-error' : 'third-error', message));
+  }
+
+  if (!snap.loggedIn) {
+    if (provider === 'xiaoyi') {
+      const mobile = bindThirdInput('xiaoyiMobile', '手机号（小翼管家账号）', 'tel', 'tel');
+      mobile.maxLength = 11;
+      mobile.disabled = busy;
+      section.append(mobile);
+      const row = thirdCodeRow(provider, 'xiaoyiCode', 'send');
+      for (const input of row.querySelectorAll('input')) input.disabled = busy;
+      section.append(row);
+      const login = node('button', 'filled third-submit', thirdBusy.xiaoyi === 'login' ? '登录中…' : '登录小翼管家');
+      login.type = 'button';
+      login.disabled = busy;
+      login.addEventListener('click', xiaoyiLogin);
+      section.append(login);
+      section.append(node('p', 'heater-login-tip', '用绑定了天翼看家摄像头的小翼管家手机号接收短信验证码登录。'));
+    } else {
+      const tabs = node('div', 'third-tabs');
+      for (const [mode, label] of [['password', '密码登录'], ['sms', '验证码登录']]) {
+        const tab = node('button', mode === hejiaqinLoginMode ? 'is-active' : '', label);
+        tab.type = 'button';
+        tab.disabled = busy;
+        tab.addEventListener('click', () => { hejiaqinLoginMode = mode; thirdLocalError.hejiaqin = ''; renderThird(); });
+        tabs.append(tab);
+      }
+      section.append(tabs);
+      const phone = bindThirdInput('hejiaqinPhone', '手机号（和家亲账号）', 'tel', 'tel');
+      phone.maxLength = 11;
+      phone.disabled = busy;
+      section.append(phone);
+      if (hejiaqinLoginMode === 'password') {
+        const password = bindThirdInput('hejiaqinPassword', '登录密码', 'password', 'text');
+        password.disabled = busy;
+        section.append(password);
+      } else {
+        const row = thirdCodeRow(provider, 'hejiaqinCode', 'send');
+        for (const input of row.querySelectorAll('input')) input.disabled = busy;
+        section.append(row);
+      }
+      const login = node('button', 'filled third-submit',
+        thirdBusy.hejiaqin === 'login' || thirdBusy.hejiaqin === 'password' ? '登录中…' : '登录和家亲');
+      login.type = 'button';
+      login.disabled = busy;
+      login.addEventListener('click', hejiaqinLogin);
+      section.append(login);
+      section.append(node('p', 'heater-login-tip', '使用中国移动和家亲 / 移动爱家账号登录，账号信息只保存在本机。'));
+    }
+    return section;
+  }
+
+  const stateText = snap.connected
+    ? `已同步 ${snap.devices.length} 台摄像头`
+    : snap.loading || thirdBusy[provider] === 'refresh'
+      ? '正在同步摄像头清单…'
+      : '账号已登录，点刷新获取摄像头';
+  section.append(node('p', 'third-account', `${snap.account || '已登录'} · ${stateText}`));
+  if (snap.devices.length) {
+    const list = node('div', 'third-devices');
+    for (const device of snap.devices) {
+      const row = node('div', 'third-device');
+      const info = node('div', 'third-device-info');
+      info.append(
+        node('span', 'third-device-name', device.name || '摄像头'),
+        node('span', 'third-device-meta', [device.model, device.categoryLabel, device.firmware].filter(Boolean).join(' · ') || '第三方摄像头'),
+      );
+      row.append(info, node('span', `heater-badge${device.online ? ' is-online' : ''}`, device.online ? '在线' : '离线'));
+      list.append(row);
+    }
+    section.append(list);
+  } else {
+    section.append(node('div', 'third-empty', '账号已登录，但暂时没有获取到摄像头。可以点上方「刷新」重试。'));
+  }
+  const actions = node('div', 'third-actions');
+  const view = node('button', 'filled', `在九宫格查看（${snap.devices.length} 台）`);
+  view.type = 'button';
+  view.disabled = busy || !snap.devices.length;
+  view.addEventListener('click', () => { void openThirdPartyWall(provider); });
+  actions.append(view);
+  section.append(actions);
+  return section;
+}
+
+function renderThird() {
+  const cards = el('third-cards');
+  if (!cards) return;
+  cards.replaceChildren(thirdCard('xiaoyi'), thirdCard('hejiaqin'));
+}
+
+async function openThird() {
+  if (!thirdScreenVisible) return;
+  await loadThirdSnapshots();
+  if (!thirdScreenVisible) return;
+  renderThird();
+  const loggedIn = Object.keys(thirdSnapshot).filter((provider) => thirdSnapshot[provider].loggedIn && !thirdSnapshot[provider].connected && !thirdSnapshot[provider].loading);
+  for (const provider of loggedIn) {
+    void thirdAction(provider, 'refresh', () => invoke(`${provider}_refresh`));
+  }
+}
+
+async function refreshThirdAll() {
+  const providers = ['xiaoyi', 'hejiaqin'].filter((provider) => thirdSnapshot[provider].loggedIn);
+  if (!providers.length) {
+    await loadThirdSnapshots();
+    if (thirdScreenVisible) renderThird();
+    flash('还没有登录第三方摄像头账号');
+    return;
+  }
+  await Promise.all(providers.map((provider) => thirdAction(provider, 'refresh', () => invoke(`${provider}_refresh`))));
+}
+
+async function openThirdPartyWall(provider) {
+  if (!currentHomeId) {
+    try {
+      const homes = await invoke('mobile_homes', { force: false });
+      if (homes.length) currentHomeId = homes[0].id;
+    } catch { /* 保持当前状态 */ }
+  }
+  show('wall');
+  await loadHome(currentHomeId, provider);
+}
+
+function syncWallAfterThirdChange() {
+  if (screens.wall.classList.contains('hidden')) return;
+  if (thirdSignature() === wallThirdSignature) return;
+  const loadedKey = `${currentHomeId}|${activeThirdProvider}`;
+  if (loadedKey !== wallLoadedKey && activeThirdProvider) return;
+  window.clearTimeout(thirdEventTimer);
+  thirdEventTimer = window.setTimeout(() => {
+    if (!screens.wall.classList.contains('hidden') && currentHomeId && thirdSignature() !== wallThirdSignature) {
+      void loadHome(currentHomeId, activeThirdProvider);
+    }
+  }, 300);
+}
+
+async function handleThirdChanged() {
+  await loadThirdSnapshots();
+  if (thirdScreenVisible) renderThird();
+  syncWallAfterThirdChange();
+}
+
+el('third-refresh').addEventListener('click', () => void refreshThirdAll());
+void listen('xiaoyi-changed', () => void handleThirdChanged()).catch(() => {});
+void listen('hejiaqin-changed', () => void handleThirdChanged()).catch(() => {});
+
 el('tab-heater').addEventListener('click', () => {
   show('heater');
   void openHeater();
@@ -3605,14 +3994,25 @@ void listen('haier-changed', () => {
   }, 250);
 }).catch(() => {});
 
-el('tab-wall').addEventListener('click', () => show('wall'));
+el('tab-wall').addEventListener('click', () => {
+  show('wall');
+  const loadedKey = `${currentHomeId}|${activeThirdProvider}`;
+  if (loadedKey !== wallLoadedKey || thirdSignature() !== wallThirdSignature) {
+    void loadHome(currentHomeId, activeThirdProvider);
+  }
+});
 el('tab-dash').addEventListener('click', () => {
   show('dash');
   void loadDashboard(currentHomeId);
 });
+el('tab-third').addEventListener('click', () => {
+  show('third');
+  void openThird();
+});
 el('dash-refresh').addEventListener('click', () => void loadDashboard(currentHomeId, true));
 el('dash-home').addEventListener('change', (event) => {
   currentHomeId = event.target.value;
+  activeThirdProvider = '';
   el('home').value = currentHomeId;
   void loadDashboard(currentHomeId);
 });
@@ -3643,7 +4043,7 @@ function renderPresetOptions() {
       setWallPreset(preset);
       updatePresetBtn();
       closePresetSheet();
-      void loadHome(currentHomeId);
+      void loadHome(currentHomeId, activeThirdProvider);
     });
     list.appendChild(option);
   }
@@ -3820,9 +4220,12 @@ el('login-web').addEventListener('click', async () => {
 el('login-refresh').addEventListener('click', () => void startLogin());
 el('reload').addEventListener('click', () => {
   const homeId = el('home').value;
-  if (homeId) void loadHome(homeId);
+  if (homeId) void loadHome(homeId, activeThirdProvider);
 });
-el('home').addEventListener('change', (event) => void loadHome(event.target.value));
+el('provider-clear').addEventListener('click', () => {
+  if (currentHomeId) void loadHome(currentHomeId, '');
+});
+el('home').addEventListener('change', (event) => void loadHome(event.target.value, ''));
 el('logout').addEventListener('click', async () => {
   wall.close();
   try {

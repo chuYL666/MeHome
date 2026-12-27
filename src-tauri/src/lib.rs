@@ -6,6 +6,10 @@ mod app_runtime;
 pub mod app_settings;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub mod haier;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod hejiaqin;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod hejiaqin_wall;
 #[cfg(feature = "desktop")]
 pub mod app_update;
 pub mod auth;
@@ -38,6 +42,10 @@ pub mod fryer;
 pub mod fryer_control;
 pub mod history;
 pub mod health;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod xiaoyi;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod xiaoyi_wall;
 pub mod home_cards;
 pub mod home_scenes;
 pub mod idle_policy;

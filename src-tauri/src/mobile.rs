@@ -1484,18 +1484,48 @@ pub struct OverviewView {
     pub monitors: Vec<Device>,
 }
 
+/// 已登录的小翼管家 / 和家亲摄像头（与桌面端共用同一份虚拟花名册）。
+async fn third_party_wall_devices(provider: Option<&str>) -> Vec<Device> {
+    let mut out = Vec::new();
+    if provider.is_none() || provider == Some("xiaoyi") {
+        if let Some(household) = crate::xiaoyi::wall_household().await {
+            out.extend(household.devices);
+        }
+    }
+    if provider.is_none() || provider == Some("hejiaqin") {
+        if let Some(household) = crate::hejiaqin::wall_household().await {
+            out.extend(household.devices);
+        }
+    }
+    out.retain(crate::monitor::eligible);
+    out
+}
+
+/// 第三方账号页选择「在九宫格中查看」时，按品牌只取对应摄像头。
+#[tauri::command]
+async fn mobile_third_party_devices(provider: String) -> Result<Vec<Device>> {
+    match provider.as_str() {
+        "xiaoyi" | "hejiaqin" => Ok(third_party_wall_devices(Some(&provider)).await),
+        _ => Err(AppError::invalid("未知的第三方摄像头来源。")),
+    }
+}
+
 #[tauri::command]
 async fn mobile_overview(
     state: tauri::State<'_, MobileState>,
     home_id: String,
     force: Option<bool>,
 ) -> Result<OverviewView> {
+    // 第三方清单每次按当前登录态实时追加，不能跟着 20 秒缓存一起变旧。
+    let third_party = third_party_wall_devices(None).await;
     // 20 秒内的清单直接复用：切页、点看板来回不用重新拉一遍云端设备表。
     if force != Some(true) {
         let cache = state.overview.lock().await;
         if let Some((at, view)) = cache.get(&home_id) {
             if at.elapsed() < std::time::Duration::from_secs(20) {
-                return Ok(view.clone());
+                let mut view = view.clone();
+                view.monitors.extend(third_party);
+                return Ok(view);
             }
         }
     }
@@ -1525,11 +1555,12 @@ async fn mobile_overview(
             .cloned()
             .collect();
     }
-    let view = OverviewView { devices, monitors };
+    let mut view = OverviewView { devices, monitors };
     if let Ok(mut cache) = state.overview.try_lock() {
         cache.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(120));
         cache.insert(home_id, (std::time::Instant::now(), view.clone()));
     }
+    view.monitors.extend(third_party);
     Ok(view)
 }
 
@@ -1542,6 +1573,8 @@ async fn mobile_cameras(
     let home = state.home(&home_id, &cloud).await?;
     let mut devices = devices_with_shared(&cloud, &home, true).await?;
     devices.retain(crate::monitor::eligible);
+    // 已登录的小翼管家、和家亲摄像头自动并入九宫格，和桌面端一样不用单独切换家庭。
+    devices.extend(third_party_wall_devices(None).await);
     Ok(devices)
 }
 
@@ -1554,7 +1587,8 @@ async fn mobile_monitor_create(
 ) -> Result<String> {
     let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
-    let all = devices_with_shared(&cloud, &home, true).await?;
+    let mut all = devices_with_shared(&cloud, &home, true).await?;
+    all.extend(third_party_wall_devices(None).await);
     let mut devices = Vec::new();
     for did in &dids {
         let device = all
@@ -1973,6 +2007,8 @@ pub fn run() {
             boot_log("[RUST] setup 开始");
             if let Ok(dir) = app.path().app_data_dir() {
                 crate::haier::set_data_dir(dir.clone());
+                crate::xiaoyi::set_data_dir(dir.clone());
+                crate::hejiaqin::set_data_dir(dir.clone());
                 #[cfg(target_os = "android")]
                 {
                     crate::secret_store::install(dir);
@@ -1983,6 +2019,13 @@ pub fn run() {
             app.manage(MobileState::new().expect("初始化移动端状态失败"));
             cleanup_stale_updates(&app.handle());
             crate::haier::install(&app.handle());
+            crate::xiaoyi::install(&app.handle());
+            crate::hejiaqin::install(&app.handle());
+            let restore_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                crate::xiaoyi::restore_session(&restore_handle).await;
+                crate::hejiaqin::restore_session(&restore_handle).await;
+            });
             #[cfg(target_os = "android")]
             boot_log("[RUST] setup 完成");
             Ok(())
@@ -2004,6 +2047,7 @@ pub fn run() {
             mobile_shortcuts,
             mobile_overview,
             mobile_cameras,
+            mobile_third_party_devices,
             mobile_monitor_create,
             mobile_monitor_listen,
             mobile_monitor_quality,
@@ -2029,7 +2073,22 @@ pub fn run() {
             crate::haier::haier_login,
             crate::haier::haier_logout,
             crate::haier::haier_refresh,
-            crate::haier::haier_set
+            crate::haier::haier_set,
+            crate::xiaoyi::xiaoyi_snapshot,
+            crate::xiaoyi::xiaoyi_refresh,
+            crate::xiaoyi::xiaoyi_send_code,
+            crate::xiaoyi::xiaoyi_login,
+            crate::xiaoyi::xiaoyi_qr_start,
+            crate::xiaoyi::xiaoyi_qr_poll,
+            crate::xiaoyi::xiaoyi_logout,
+            crate::xiaoyi::xiaoyi_media_url,
+            crate::hejiaqin::hejiaqin_snapshot,
+            crate::hejiaqin::hejiaqin_refresh,
+            crate::hejiaqin::hejiaqin_send_code,
+            crate::hejiaqin::hejiaqin_login,
+            crate::hejiaqin::hejiaqin_password_login,
+            crate::hejiaqin::hejiaqin_logout,
+            crate::hejiaqin::hejiaqin_media_url
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

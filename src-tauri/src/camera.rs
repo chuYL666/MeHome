@@ -20,7 +20,7 @@ mod relay_table;
 pub mod saved_media;
 pub mod startup;
 mod transport;
-mod ts;
+pub(crate) mod ts;
 use crate::{
     cloud::Cloud,
     error::{AppError, Result},
@@ -34,7 +34,7 @@ use serde_json::json;
 use std::{
     net::Ipv4Addr,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
         mpsc::sync_channel,
         Arc, Mutex,
     },
@@ -1010,6 +1010,140 @@ impl Sessions {
             // backpressure is incorrectly reported as an unexplained disconnect.
             if let Ok(mut slot) = worker_terminal.lock() {
                 *slot = Some(ended);
+            }
+            worker_done.store(true, Ordering::Release);
+        });
+        *slot = Some(Session {
+            id: id.clone(),
+            home,
+            generation,
+            did,
+            stop,
+            done,
+            poll,
+            last_frame,
+            authenticated,
+            started,
+            rx,
+            commands,
+            terminal,
+            terminal_delivered: AtomicBool::new(false),
+        });
+        Ok(id)
+    }
+    /// 第三方摄像头（小翼管家 RTSP / 和家亲 FLV）复用同一条监控事件队列和前端播放器。
+    /// worker 自行把 MPEG-TS 事件写入 tx；会话的停止、读取、超时和重试沿用现有逻辑。
+    pub fn start_external<F>(
+        &self,
+        home: String,
+        generation: u64,
+        did: String,
+        ticket: u64,
+        worker: F,
+        supports_quality: bool,
+    ) -> Result<String>
+    where
+        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant, &Arc<AtomicBool>, &Arc<AtomicU8>) -> Result<()>
+            + Send
+            + 'static,
+    {
+        let mut slot = self.0.lock().map_err(|_| AppError::stale())?;
+        if ticket == 0 || self.1.load(Ordering::Acquire) != ticket {
+            return Err(AppError::stale());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let poll = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = queue::channel();
+        let terminal = Arc::new(Mutex::new(None));
+        let worker_terminal = terminal.clone();
+        let (commands, requests) = sync_channel::<media_control::Request>(8);
+        let listen = Arc::new(AtomicBool::new(false));
+        let command_listen = listen.clone();
+        let quality = Arc::new(AtomicU8::new(0));
+        let command_quality = supports_quality.then(|| quality.clone());
+        std::thread::Builder::new()
+            .name("monitor-external-commands".into())
+            .spawn(move || {
+                use media_control::{Operation, Reply};
+                while let Ok(request) = requests.recv() {
+                    if request.reply.is_closed() {
+                        continue;
+                    }
+                    let reply = match request.operation {
+                        Operation::Listen { enabled } => {
+                            command_listen.store(enabled, Ordering::Release);
+                            Ok(Reply {
+                                state: if enabled { "listening" } else { "muted" },
+                                ..Reply::default()
+                            })
+                        }
+                        Operation::Quality { quality } => match command_quality.as_ref() {
+                            Some(target) => match quality.trim().to_ascii_lowercase().as_str() {
+                                "0" | "sd" | "low" | "标清" | "流畅" => {
+                                    target.store(0, Ordering::Release);
+                                    Ok(Reply { state: "quality", ..Reply::default() })
+                                }
+                                "1" | "hd" | "high" | "高清" => {
+                                    target.store(1, Ordering::Release);
+                                    Ok(Reply { state: "quality", ..Reply::default() })
+                                }
+                                _ => Err(AppError::invalid("此摄像头不支持所选画质。")),
+                            },
+                            None => Err(AppError::invalid("当前第三方摄像头暂不支持此操作。")),
+                        },
+                        Operation::Talk { enabled: false } => Ok(Reply {
+                            state: "talk-stopped",
+                            ..Reply::default()
+                        }),
+                        _ => Err(AppError::invalid("当前第三方摄像头暂不支持此操作。")),
+                    };
+                    let _ = request.reply.send(reply);
+                }
+            })
+            .map_err(|_| AppError::stale())?;
+        let started = Instant::now();
+        let worker_stop = stop.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_done = done.clone();
+        let worker_poll = poll.clone();
+        let last_frame = Arc::new(AtomicU64::new(0));
+        let authenticated = Arc::new(AtomicU64::new(0));
+        let worker_frame = last_frame.clone();
+        let worker_authenticated = authenticated.clone();
+        let log_did = did.clone();
+        std::thread::spawn(move || {
+            let result = worker(
+                &tx,
+                &worker_stop,
+                &worker_poll,
+                &worker_frame,
+                &worker_authenticated,
+                started,
+                &listen,
+                &quality,
+            );
+            let ended = match result {
+                Ok(()) => {
+                    crate::monitor_log::write("worker", format!("did={log_did} external stopped cleanly"));
+                    Event::state("stopped")
+                }
+                Err(error) => {
+                    crate::monitor_log::write(
+                        "worker",
+                        format!(
+                            "did={log_did} external ended kind={} retryable={} msg={}",
+                            error.kind, error.retryable, error.message
+                        ),
+                    );
+                    Event {
+                        error: Some(error),
+                        ..Event::state("error")
+                    }
+                }
+            };
+            if let Ok(mut terminal) = worker_terminal.lock() {
+                *terminal = Some(ended);
             }
             worker_done.store(true, Ordering::Release);
         });
