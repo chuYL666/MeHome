@@ -30,6 +30,7 @@ const CHANGE_EVENT: &str = "hejiaqin-changed";
 const APP_DEVICE_ID: &str = "79788eecbd846e5a";
 const APP_XUP_ID: &str = "108182035485168708894";
 const TOKEN_REFRESH_MARGIN: i64 = 600;
+const TOKEN_KIND: u32 = 2;
 pub const WALL_HOME_ID: &str = "hejiaqin-home";
 pub const WALL_DID_PREFIX: &str = "hejiaqin:";
 pub const WALL_MODEL: &str = "和家亲";
@@ -65,6 +66,9 @@ struct Account {
     token: String,
     #[serde(default)]
     token_expires_at: i64,
+    /// 2 = loginByHJQToken 视频域令牌；旧版缓存的 getSingleToken 令牌会被强制刷新。
+    #[serde(default)]
+    token_kind: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -491,38 +495,8 @@ async fn exchange_video_token(
     session: &str,
     pass_id: &str,
 ) -> Result<(String, i64), String> {
-    // 首选新版单点令牌接口（需要 JSESSIONID Cookie）。
-    let url = format!("{LOGIN_BASE}/login/user/getSingleToken/{}", pass_id);
-    let response = http()
-        .post(url)
-        .header("User-Agent", "UniApp;HjqAppCategory/Phone")
-        .header("Content-Type", "application/json; charset=UTF-8")
-        .header("Cookie", format!("JSESSIONID={}", session))
-        .header("JSESSIONID", session)
-        .header("phoneNumber", phone)
-        .header("version", "10.5.0")
-        .header("OS", "2")
-        .header("OSVersion", "12")
-        .header("language", "0")
-        .header("HjqAppCategory", "Phone")
-        .json(&json!({ "targetSourceId": "016001" }))
-        .send()
-        .await
-        .map_err(|_| "无法连接和家亲视频服务，请检查网络后重试。".to_string())?;
-    let status = response.status();
-    let payload: Value = response.json().await.unwrap_or(Value::Null);
-    let code = api_code_text(&payload);
-    if status.is_success() && matches!(code.as_str(), "0" | "1000000") {
-        if let Some(token) = payload
-            .pointer("/data/token")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        {
-            return Ok((token.to_string(), now() + 6 * 3600));
-        }
-    }
-
-    // 兜底：旧版 loginByHJQToken（视频域签名）。
+    // 视频云只认可 loginByHJQToken 签发的一级令牌；getSingleToken 返回的是另一类
+    // 账号令牌，用它请求 queryList 会得到 USER_TOKEN_AUTH_ERROR。
     let path = "/user/login/loginByHJQToken";
     let params = [
         ("HJQToken", session.to_string()),
@@ -536,9 +510,9 @@ async fn exchange_video_token(
         .send()
         .await
         .map_err(|_| "无法连接和家亲视频服务，请检查网络后重试。".to_string())?;
+    let status = response.status();
     let payload: Value = response.json().await.unwrap_or(Value::Null);
-    let ok = payload.get("code").and_then(Value::as_i64) == Some(0);
-    if ok {
+    if status.is_success() {
         if let Some(token) = payload
             .pointer("/data/token")
             .and_then(Value::as_str)
@@ -552,7 +526,13 @@ async fn exchange_video_token(
                         .and_then(|text| text.parse::<i64>().ok())
                         .or_else(|| value.as_i64())
                 })
-                .map(|ms| ms / 1000)
+                .map(|ms| {
+                    if ms > 10_000_000_000 {
+                        ms / 1000
+                    } else {
+                        ms
+                    }
+                })
                 .filter(|seconds| *seconds > now())
                 .unwrap_or_else(|| now() + 6 * 3600);
             return Ok((token.to_string(), expires_at));
@@ -575,11 +555,15 @@ async fn ensure_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Strin
         .account
         .clone()
         .ok_or_else(|| "请先登录和家亲账号。".to_string())?;
-    if account.token.is_empty() || account.token_expires_at <= now() + TOKEN_REFRESH_MARGIN {
+    if account.token.is_empty()
+        || account.token_kind != TOKEN_KIND
+        || account.token_expires_at <= now() + TOKEN_REFRESH_MARGIN
+    {
         let (token, expires_at) =
             exchange_video_token(&account.phone, &account.jsessionid, &account.pass_id).await?;
         account.token = token;
         account.token_expires_at = expires_at;
+        account.token_kind = TOKEN_KIND;
         {
             let mut inner = state.inner.lock().await;
             if inner
@@ -608,6 +592,7 @@ async fn refresh_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Stri
         exchange_video_token(&account.phone, &account.jsessionid, &account.pass_id).await?;
     account.token = token;
     account.token_expires_at = expires_at;
+    account.token_kind = TOKEN_KIND;
     {
         let mut inner = state.inner.lock().await;
         if inner
@@ -640,11 +625,18 @@ fn code_i64(body: &Value) -> Option<i64> {
 }
 
 fn token_expired_code(body: &Value) -> bool {
-    matches!(code_i64(body), Some(1009 | 1014))
-        || body
-            .get("msg")
-            .and_then(Value::as_str)
-            .is_some_and(|msg| msg.contains("USER_TOKEN_OUTOFDATE"))
+    if matches!(code_i64(body), Some(1009 | 1014 | 5200003 | 5200004)) {
+        return true;
+    }
+    let text = [body.get("msg"), body.get("message")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    ["USER_TOKEN_AUTH_ERROR", "USER_TOKEN_OUTOFDATE", "JWT_TOKEN_AUTH_ERROR", "JWT_TOKEN_AUTH_EXPIRE", "TOKEN_EXPIRE", "未登录"]
+        .iter()
+        .any(|needle| text.contains(needle))
 }
 
 fn device_name(raw: &Value, fallback: &str) -> String {
@@ -759,7 +751,6 @@ async fn query_devices(phone: &str, token: &str) -> Result<Value, String> {
     let path = "/camera/core/api/bind/queryList";
     let signed = assemble_sign(
         &[
-            ("bizKey", "all".into()),
             ("number", "100".into()),
             ("page", "1".into()),
             ("user_id", phone.to_string()),
@@ -878,6 +869,7 @@ async fn finish_login(
         pass_id,
         token: String::new(),
         token_expires_at: 0,
+        token_kind: 0,
     };
     save_account(&account);
     {
@@ -1315,6 +1307,26 @@ mod tests {
             device_view(&json!({"mac_id":"cam-2","mac_name":"门口","state":0,"mac_status":1}))
                 .unwrap();
         assert!(!offline.online);
+    }
+
+    #[test]
+    fn video_auth_errors_trigger_token_refresh() {
+        assert!(token_expired_code(&json!({"code": "USER_TOKEN_AUTH_ERROR"})));
+        assert!(token_expired_code(&json!({"code": 1009})));
+        assert!(token_expired_code(&json!({"code": 5200003})));
+        assert!(token_expired_code(&json!({"code": 1, "msg": "USER_TOKEN_OUTOFDATE"})));
+        assert!(!token_expired_code(&json!({"code": 0})));
+        assert!(!token_expired_code(&json!({"code": 5100006, "msg": "device not exist in this region"})));
+    }
+
+    #[test]
+    fn legacy_cached_token_is_marked_for_refresh() {
+        let legacy: Account = serde_json::from_value(json!({
+            "phone": "13800000000", "jsessionid": "s", "passId": "p",
+            "token": "old-account-token", "tokenExpiresAt": 9999999999i64
+        })).unwrap();
+        assert_eq!(legacy.token_kind, 0);
+        assert_ne!(legacy.token_kind, TOKEN_KIND);
     }
 
     #[test]
