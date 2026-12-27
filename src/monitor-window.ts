@@ -17,6 +17,7 @@ import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import {element} from './ui/dom';
 import {deviceStatusFilter,deviceStatusMode,readDeviceStatusFilter,writeDeviceStatusFilter,type DeviceStatusFilter,type DeviceStatusMode} from './device-status-filter';
 import type {MonitorCatalog} from './monitor-catalog';
+import {takeMonitorCameraFocus} from './monitor-focus';
 
 setupDesktopFrame();
 // The wall keeps the shared frame but names its own window in the titlebar.
@@ -149,6 +150,8 @@ function load():Promise<void>{
    homeButton.textContent=currentHome?`家庭 · ${homeName(currentHome)}`:'切换家庭';
    notice.hidden=true;
    wall.updateAll(scoped(catalog,homeId));
+   const focus=takeMonitorCameraFocus();
+   if(focus)wall.focusCamera(focus);
    syncStatusButton();
   }catch(error){report(normalizeError(error).message);}
  })().finally(()=>{flight=undefined;});

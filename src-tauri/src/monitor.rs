@@ -201,7 +201,7 @@ impl Group {
                         group_generation,
                         did.clone(),
                         ticket,
-                        move |tx, stop, poll, last_frame, authenticated, started| {
+                        move |tx, stop, poll, last_frame, authenticated, started, listen| {
                             crate::xiaoyi_wall::run_worker(
                                 &did,
                                 tx,
@@ -210,6 +210,7 @@ impl Group {
                                 last_frame,
                                 authenticated,
                                 started,
+                                listen,
                             )
                         },
                     );

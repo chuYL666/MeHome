@@ -67,7 +67,8 @@ export function openWidgetGallery(options:WidgetGalleryOptions):HTMLDialogElemen
 
  function render():void{
   const support=options.support(),home=options.homeId();
-  const pins=support.pins.filter(pin=>!home||pin.homeId===home);
+  // 监控卡片可能固定在小翼管家这类第三方虚拟家庭里，不受当前米家家庭筛选影响。
+  const pins=support.pins.filter(pin=>!home||pin.homeId===home||pin.kind==='monitor');
   const enabled=support.supported&&(support.enabledDisplays??0)>0;
   body.replaceChildren();
 

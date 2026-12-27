@@ -73,7 +73,7 @@ pub fn device_features(device: &crate::models::Device) -> Features {
     if device.model == crate::xiaoyi::WALL_MODEL {
         return Features {
             qualities: Vec::new(),
-            listen: false,
+            listen: true,
             talk: false,
             ptz: false,
             zoom: false,

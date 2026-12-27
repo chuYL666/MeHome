@@ -43,6 +43,7 @@ pub fn run_worker(
     last_frame: &Arc<AtomicU64>,
     authenticated: &Arc<AtomicU64>,
     started: Instant,
+    listen: &Arc<AtomicBool>,
 ) -> Result<()> {
     let code = crate::xiaoyi::wall_device_code(did)
         .ok_or_else(|| AppError::new("videoProtocolUnsupported", "小翼管家设备标识无效。", false))?;
@@ -51,7 +52,7 @@ pub fn run_worker(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    play_rtsp(&media.url, tx, stop, last_frame, authenticated, started)
+    play_rtsp(&media.url, tx, stop, last_frame, authenticated, started, listen)
 }
 
 fn play_rtsp(
@@ -61,6 +62,7 @@ fn play_rtsp(
     last_frame: &Arc<AtomicU64>,
     authenticated: &Arc<AtomicU64>,
     started: Instant,
+    listen: &Arc<AtomicBool>,
 ) -> Result<()> {
     let parsed = Url::parse(url).map_err(|_| protocol_err("视频地址格式无效。"))?;
     if parsed.scheme() != "rtsp" {
@@ -180,6 +182,28 @@ fn play_rtsp(
             match frame {
                 RtspEvent::Interleaved(channel, packet) => {
                     last_data = Instant::now();
+                    if channel == 2 {
+                        if listen.load(Ordering::Acquire) {
+                            if let (Some(audio), Some(rtp)) = (track.audio.as_ref(), parse_rtp(&packet)) {
+                                if rtp.payload_type == audio.payload_type && !rtp.payload.is_empty() {
+                                    let event = Event {
+                                        media_generation: 1,
+                                        stream_revision: 1,
+                                        codec: Some(audio.codec.name()),
+                                        sample_rate: Some(audio.sample_rate),
+                                        data: Some(STANDARD.encode(rtp.payload)),
+                                        timestamp: Some(started.elapsed().as_millis() as u64),
+                                        ..Event::state("audio")
+                                    };
+                                    match tx.try_send(event) {
+                                        Ok(()) | Err(queue::SendError::Full | queue::SendError::PlaybackLimited) => {}
+                                        Err(queue::SendError::Disconnected) => return Err(AppError::stale()),
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if channel != 0 {
                         continue;
                     }
@@ -251,11 +275,33 @@ enum Codec {
     H265,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AudioCodec {
+    Pcma,
+    Pcmu,
+}
+
+impl AudioCodec {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pcma => "pcma",
+            Self::Pcmu => "pcmu",
+        }
+    }
+}
+
+struct AudioTrack {
+    payload_type: u8,
+    codec: AudioCodec,
+    sample_rate: u32,
+}
+
 struct MediaTrack {
     codec: Codec,
     payload_type: u8,
     control: Option<String>,
     audio_control: Option<String>,
+    audio: Option<AudioTrack>,
     parameters: Vec<Vec<u8>>,
 }
 
@@ -271,6 +317,9 @@ fn parse_sdp(sdp: &str, base_url: &str) -> Result<MediaTrack> {
     let mut clock = 90000u32;
     let mut control: Option<String> = None;
     let mut audio_control: Option<String> = None;
+    let mut audio_payload_type: Option<u8> = None;
+    let mut audio_codec: Option<AudioCodec> = None;
+    let mut audio_rate = 8000u32;
     let mut fmtp = String::new();
     for raw in sdp.lines() {
         let line = raw.trim_end_matches('\r');
@@ -282,13 +331,38 @@ fn parse_sdp(sdp: &str, base_url: &str) -> Result<MediaTrack> {
                 fmtp.clear();
             } else if rest.starts_with("audio ") {
                 section = "audio";
+                audio_payload_type = rest.split_whitespace().nth(3).and_then(|value| value.parse::<u8>().ok());
+                audio_codec = match audio_payload_type {
+                    Some(0) => Some(AudioCodec::Pcmu),
+                    Some(8) => Some(AudioCodec::Pcma),
+                    _ => None,
+                };
+                audio_rate = 8000;
+                audio_control = None;
             } else {
                 section = "";
             }
             continue;
         }
         if section == "audio" {
-            if let Some(rest) = line.strip_prefix("a=control:") {
+            if let Some(rest) = line.strip_prefix("a=rtpmap:") {
+                let mut parts = rest.split_whitespace();
+                let pt = parts.next().and_then(|value| value.parse::<u8>().ok());
+                if pt.is_some() && pt == audio_payload_type {
+                    if let Some(encoding) = parts.next() {
+                        let mut pieces = encoding.split('/');
+                        let name = pieces.next().unwrap_or("").to_ascii_uppercase();
+                        if let Some(value) = pieces.next().and_then(|value| value.parse::<u32>().ok()) {
+                            audio_rate = value;
+                        }
+                        audio_codec = match name.as_str() {
+                            "PCMA" => Some(AudioCodec::Pcma),
+                            "PCMU" => Some(AudioCodec::Pcmu),
+                            _ => None,
+                        };
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("a=control:") {
                 let value = rest.trim();
                 if !value.is_empty() && value != "*" {
                     audio_control = Some(value.to_string());
@@ -358,11 +432,20 @@ fn parse_sdp(sdp: &str, base_url: &str) -> Result<MediaTrack> {
         }
     }
     let _ = base_url;
+    let audio = match (audio_codec, audio_payload_type) {
+        (Some(codec), Some(payload_type)) => Some(AudioTrack {
+            payload_type,
+            codec,
+            sample_rate: audio_rate,
+        }),
+        _ => None,
+    };
     Ok(MediaTrack {
         codec,
         payload_type: payload_type.unwrap_or(96),
         control,
         audio_control,
+        audio,
         parameters,
     })
 }
@@ -955,6 +1038,10 @@ mod tests {
         assert_eq!(track.payload_type, 96);
         assert_eq!(track.parameters.len(), 2);
         assert_eq!(track.audio_control.as_deref(), Some("audio"));
+        let audio = track.audio.expect("audio track");
+        assert_eq!(audio.payload_type, 8);
+        assert_eq!(audio.codec, AudioCodec::Pcma);
+        assert_eq!(audio.sample_rate, 8000);
         assert_eq!(resolve_control("rtsp://host:554/live/0?token=x", track.control.as_deref()), "rtsp://host:554/live/0/trackID=0?token=x");
         assert_eq!(setup_url("rtsp://host:554/live/0?token=x", track.control.as_deref()), "rtsp://host:554/live/0/trackID=0");
         assert_eq!(setup_url("rtsp://host:8754/hash/0_1?signid=abc", Some("video")), "rtsp://host:8754/hash/0_1/video");

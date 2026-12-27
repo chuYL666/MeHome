@@ -1377,7 +1377,7 @@ impl Sessions {
         worker: F,
     ) -> Result<String>
     where
-        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant) -> Result<()>
+        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant, &Arc<AtomicBool>) -> Result<()>
             + Send
             + 'static,
     {
@@ -1391,7 +1391,35 @@ impl Sessions {
         let (tx, rx) = queue::channel();
         let terminal = Arc::new(Mutex::new(None));
         let worker_terminal = terminal.clone();
-        let (commands, _requests) = sync_channel(1);
+        let (commands, requests) = sync_channel::<media_control::Request>(8);
+        let listen = Arc::new(AtomicBool::new(false));
+        let command_listen = listen.clone();
+        std::thread::Builder::new()
+            .name("monitor-external-commands".into())
+            .spawn(move || {
+                use media_control::{Operation, Reply};
+                while let Ok(request) = requests.recv() {
+                    if request.reply.is_closed() {
+                        continue;
+                    }
+                    let reply = match request.operation {
+                        Operation::Listen { enabled } => {
+                            command_listen.store(enabled, Ordering::Release);
+                            Ok(Reply {
+                                state: if enabled { "listening" } else { "muted" },
+                                ..Reply::default()
+                            })
+                        }
+                        Operation::Talk { enabled: false } => Ok(Reply {
+                            state: "talk-stopped",
+                            ..Reply::default()
+                        }),
+                        _ => Err(AppError::invalid("当前第三方摄像头暂不支持此操作。")),
+                    };
+                    let _ = request.reply.send(reply);
+                }
+            })
+            .map_err(|_| AppError::stale())?;
         let started = Instant::now();
         let worker_stop = stop.clone();
         let done = Arc::new(AtomicBool::new(false));
@@ -1410,6 +1438,7 @@ impl Sessions {
                 &worker_frame,
                 &worker_authenticated,
                 started,
+                &listen,
             );
             let ended = match result {
                 Ok(()) => {

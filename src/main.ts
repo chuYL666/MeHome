@@ -60,6 +60,7 @@ import {mountMusicPanel} from './ui/music-panel';
 import {titlebarIcon} from './ui/titlebar-icon';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
 import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage,xiaoyiDevicePage} from './ui/third-party-panel';
+import {requestMonitorCameraFocus} from './monitor-focus';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
 import {daikinAdd as daikinAddApi,daikinControl as daikinControlApi,daikinDiscover as daikinDiscoverApi,daikinRefresh as daikinRefreshApi,daikinRemove as daikinRemoveApi,daikinSnapshot as daikinSnapshotApi,listenDaikinChanged,type DaikinSnapshot,type DiscoveredDaikin} from './daikin';
 import {greeAdd as greeAddApi,greeControl as greeControlApi,greeDiscover as greeDiscoverApi,greeRefresh as greeRefreshApi,greeRemove as greeRemoveApi,greeSnapshot as greeSnapshotApi,listenGreeChanged,type GreeSnapshot,type DiscoveredGree} from './gree';
@@ -397,12 +398,14 @@ export class App {
   private async refreshWidgetSupport():Promise<void>{try{this.widgetSupport=await desktopWidgets.support();}catch{this.widgetSupport={supported:false,reason:null,pins:[]};}if(!this.disposed)this.patchDashboard();}
   /** 桌面小组件面板：把数据看板、监控画面、设备卡片三类可固定组件集中列出来，不用再去右键菜单里找。 */
   private async showWidgetGallery():Promise<void>{
-    await this.refreshWidgetSupport();
+    await Promise.all([this.refreshWidgetSupport(),this.loadXiaoyi(false)]);
     openWidgetGallery({
       support:()=>this.widgetSupport,
       homeId:()=>this.snapshot?.homeId,
       cameras:()=>this.widgetGalleryCameras(),
-      deviceName:did=>this.snapshot?.devices.find(device=>device.did===did)?.name??did.slice(-6),
+      deviceName:did=>this.snapshot?.devices.find(device=>device.did===did)?.name
+        ??this.sharedMap().get(did)?.device.name
+        ??xiaoyiWallDevices(this.xiaoyi).find(device=>device.did===did)?.name??did.slice(-6),
       addData:async kind=>{const snapshot=this.snapshot;if(!snapshot)return;await desktopWidgets.pinData(snapshot.homeId,snapshot.generation,kind);await this.refreshWidgetSupport();},
       addMonitor:async did=>{const snapshot=this.snapshot;if(!snapshot)return;await desktopWidgets.pinMonitor(snapshot.homeId,snapshot.generation,did);await this.refreshWidgetSupport();},
       removePin:async id=>{await desktopWidgets.unpin(id);await this.refreshWidgetSupport();},
@@ -411,8 +414,7 @@ export class App {
   }
   /** 面板里的摄像头下拉：只列能出画面的机型，离线也留着，方便先固定后等它上线。 */
   private widgetGalleryCameras():readonly {did:string;name:string;roomName?:string;online?:boolean}[]{
-    const devices=this.snapshot?.devices??[];
-    return devices.filter(device=>monitorEligible(device)).map(device=>({did:device.did,name:device.name,roomName:device.roomName,online:device.online}));
+    return this.monitorDevices().map(device=>({did:device.did,name:device.name,roomName:device.roomName,online:device.online}));
   }
   private acceptWidget(view:WidgetView):void{
     // 监控画面卡片只走桌面前的视频会话，不参与首页设备卡片状态。
@@ -3118,7 +3120,7 @@ export class App {
     }
     const selectedSource=climateSelected?climateSources.find(source=>source.did===climateSelected):undefined;
     const climateView=climateSelected?{device:selectedSource?.name??this.dashboardClimate?.device??'已移除的设备',manual:true}:this.dashboardClimate;
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{if(isXiaoyiWallDid(did)){this.openXiaoyiCamera(xiaoyiWallCode(did));return;}const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,alertDevices,energy:this.dashboardEnergy,water:this.dashboardWater,climate:climateView,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,grid:this.gridState,gridSelected:this.gridSelectedId,onGridSelect:id=>{this.gridSelectedId=id;try{localStorage.setItem('mijia.desktop.grid.v1',id);}catch{/* 存不下也不影响这次切换 */}this.patchDashboard();},onGridChanged:state=>{this.gridState=state;this.gridSelectedId=pickAccount(state.accounts??[],this.gridSelectedId)?.id;this.patchDashboard();},onGridRefresh:()=>this.refreshDashboard(),climateSources,climateSelected,onClimateDevice:did=>this.changePreferences({operation:'setClimateDevice',did}),historyUnavailable:this.dashboardHistoryUnavailable,onOpenDevice:did=>{if(isXiaoyiWallDid(did)){this.openXiaoyiCamera(xiaoyiWallCode(did));return;}const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onOpenMonitor:did=>{requestMonitorCameraFocus(did);void this.beginMonitor(this.preferences.view?.monitorAllHomes??false);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);},alertSwitches:this.cameraAlertSwitches,onAlertSwitch:(did,on)=>this.cameraAlerts.setOn(did,on),alertDuration:this.cameraAlertDuration,onAlertDuration:value=>this.setCameraAlertDuration(value),applianceAlertSwitches:this.applianceAlertSwitches,onApplianceAlertSwitch:(did,on)=>this.applianceAlerts.setOn(did,on),applianceAlertDids:new Set(snapshot.devices.filter(device=>applianceAlertSupported(device)).map(device=>device.did)),
     widgetPins:{
      supported:this.widgetSupport.supported,
      enabled:(this.widgetSupport.enabledDisplays??0)>0,

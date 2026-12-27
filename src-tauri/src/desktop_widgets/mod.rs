@@ -1147,9 +1147,22 @@ impl Widgets {
             return Err(AppError::stale());
         }
         let scope = root.account_scope().await?;
-        let device = root
-            .context_devices()
-            .await?
+        // 摄像头可能在当前家庭、共享家庭或小翼管家虚拟家庭里；按账号监控目录查找。
+        let view = root.monitor_catalog_view(false).await?;
+        if view.generation != generation {
+            return Err(AppError::stale());
+        }
+        let household = view
+            .homes
+            .into_iter()
+            .find(|h| {
+                h.error.is_none()
+                    && h.devices.iter().any(|d| d.did == did && !h.excluded_device_ids.contains(&d.did))
+            })
+            .ok_or_else(|| AppError::invalid("这台摄像头不在当前账号家庭里。"))?;
+        let target_home = household.home.id.clone();
+        let device = household
+            .devices
             .into_iter()
             .find(|d| d.did == did)
             .ok_or_else(AppError::stale)?;
@@ -1162,7 +1175,7 @@ impl Widgets {
             .lock()
             .unwrap()
             .layout
-            .monitor_pin(&scope, &home, &did)
+            .monitor_pin(&scope, &target_home, &did)
             .is_some();
         if exists {
             return Ok(self.support().await);
@@ -1172,7 +1185,7 @@ impl Widgets {
             kind: PinKind::Monitor,
             id: uuid::Uuid::new_v4().to_string(),
             scope: scope.clone(),
-            home_id: home.clone(),
+            home_id: target_home.clone(),
             did,
             fingerprint: crate::widget_layout::device_fingerprint(&device),
             name: device.name.clone(),
@@ -1194,7 +1207,7 @@ impl Widgets {
             let _ = self.sync_hosts().await;
             return Err(error);
         }
-        self.schedule_refresh(&scope, &home);
+        self.schedule_refresh(&scope, &target_home);
         let _ = self.app.emit_to("main", "desktop-widgets-changed", ());
         Ok(self.support().await)
     }

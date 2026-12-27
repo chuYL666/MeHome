@@ -39,6 +39,7 @@ export class MonitorWall {
  private deferredRoster=false;
  private fullscreenTile?:{tile:Tile;events:AbortController;native:boolean};
  private splitMenu?:{node:HTMLElement;host:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
+ private pendingFocus?:string;
  private pager=monitorPager(delta=>this.showPage(this.page+delta));
  constructor(private exit:()=>void,private error:(error:unknown)=>void,transport:MonitorTransport={create:api.createMonitor,read:api.readMonitor,retry:api.retryMonitor,stop:api.stopMonitor,command:api.monitorCommand,screenshot:api.monitorScreenshot,detailOpen:api.monitorDetailOpen,detailCommand:api.monitorDetailCommand,microphone:api.monitorMicrophone,detailClose:api.monitorDetailClose}){
   this.connection=new MonitorConnection(transport,rows=>this.apply(rows),error=>this.error(error),row=>{
@@ -108,11 +109,14 @@ export class MonitorWall {
   const fitPreset=monitorPresetLimit(cells),maxPreset=monitorPresetChoices(cells),
         preset=this.preferredPreset&&this.preferredPreset<=maxPreset?this.preferredPreset:fitPreset;
   const pages=this.pagesFor(preset,order),pageCount=Math.max(1,pages.length);
+  if(this.pendingFocus&&!byId.has(this.pendingFocus))this.pendingFocus=undefined;
+  const focusPage=this.pendingFocus?pages.findIndex(page=>page.includes(this.pendingFocus!)):-1;
   const anchor=this.tiles.keys().next().value;
   const anchorPage=anchor?pages.findIndex(page=>page.includes(anchor)):-1;
-  // 翻页请求优先；其余情况（花名册刷新）留在原来那批格子所在的页。
+  // 看板指定摄像头优先；其次翻页请求；其余情况（花名册刷新）留在原来那批格子所在的页。
   const requested=this.pageRequest;
-  const page=requested!==undefined?Math.max(0,Math.min(requested,pageCount-1))
+  const page=focusPage>=0?focusPage
+    :requested!==undefined?Math.max(0,Math.min(requested,pageCount-1))
     :Math.max(0,Math.min(anchorPage>=0?anchorPage:this.page,pageCount-1));
   const visible=pages[page]??[];
   const devices=visible.map(did=>byId.get(did)!);
@@ -142,6 +146,19 @@ export class MonitorWall {
    this.reveal();
   }else for(const device of devices){const tile=this.tiles.get(device.did);if(tile)tile.setDevice(device);}
   this.updatePagination();this.updateSplitMenu();this.layout();this.onSelectionChanged?.();
+  const focus=this.pendingFocus;
+  if(focus){
+   const tile=this.tiles.get(focus);
+   if(tile){
+    this.pendingFocus=undefined;
+    if(!this.paused&&this.enabled&&this.fullscreenTile?.tile!==tile)this.toggleFullscreenInWall(tile);
+   }
+  }
+ }
+ /** 直接显示指定摄像头的实时画面（从看板监控清单点进来时用）。 */
+ focusCamera(did:string):void{
+  if(!did)return;
+  this.pendingFocus=did;this.pageRequest=undefined;this.refreshSelection();
  }
  /** 当前是否启用了自定义摄像头勾选，以及实际显示的台数。 */
  get customSelection():number|undefined{return this.chosenDids?this.order.length:undefined;}
@@ -519,6 +536,6 @@ export class MonitorWall {
   this.stateSince.clear();this.stallTimes.clear();this.openedAt=0;this.restartCooldown=30000;
   this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
   if(this.hoverTimer!==undefined)clearTimeout(this.hoverTimer);this.hoverTimer=undefined;document.body.classList.remove('monitor-mode','monitor-controls-visible');
-  this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pager.root.hidden=true;
+  this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.pendingFocus=undefined;this.page=0;this.pageCount=0;this.pager.root.hidden=true;
  }
 }
