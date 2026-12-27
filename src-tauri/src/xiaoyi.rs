@@ -422,6 +422,16 @@ fn json_str(value: &Value, key: &str) -> Option<String> {
     if text.is_empty() || text == "null" { None } else { Some(text.to_string()) }
 }
 
+/// 天翼看家批量状态接口返回的 `status` 是数字（1 在线 / 0 离线），
+/// 旧接口也可能返回数字字符串，这两种形式都要识别。
+fn device_status_online(value: &Value) -> Option<bool> {
+    match json_int(value, "status")? {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    }
+}
+
 fn response_code(value: &Value) -> i64 {
     json_int(value, "result").or_else(|| json_int(value, "code")).unwrap_or(-1)
 }
@@ -610,12 +620,7 @@ async fn device_statuses(token: &str, codes: &[String]) -> Vec<(String, bool)> {
                 .iter()
                 .filter_map(|item| {
                     let uid = json_str(item, "uid")?;
-                    let status = json_str(item, "status")?;
-                    match status.as_str() {
-                        "1" => Some((uid, true)),
-                        "0" => Some((uid, false)),
-                        _ => None,
-                    }
+                    Some((uid, device_status_online(item)?))
                 })
                 .collect()
         })
@@ -1142,6 +1147,15 @@ mod tests {
         let legacy = device_view(&json!({ "deviceCode": "old", "status": 0 }), true).unwrap();
         assert!(legacy.legacy);
         assert!(!legacy.online);
+    }
+
+    #[test]
+    fn batch_status_accepts_numeric_and_string_flags() {
+        assert_eq!(device_status_online(&json!({ "uid": "a", "status": 1 })), Some(true));
+        assert_eq!(device_status_online(&json!({ "uid": "b", "status": 0 })), Some(false));
+        assert_eq!(device_status_online(&json!({ "uid": "c", "status": "1" })), Some(true));
+        assert_eq!(device_status_online(&json!({ "uid": "d", "status": "0" })), Some(false));
+        assert_eq!(device_status_online(&json!({ "uid": "e" })), None);
     }
 
     #[test]

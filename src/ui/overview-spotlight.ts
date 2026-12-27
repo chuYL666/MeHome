@@ -3,7 +3,7 @@
  *
  * 参考 xiaxia-motion-library 37-nav-spotlight：
  * - 一束蓝紫色光斑横向滑到当前卡片，移动时拖出带速度感的光锥；
- * - 顶部一条亮色指示条跟着光斑走，移动中拉长、按下时缩短回弹；
+ * - 顶部亮色指示条与光锥顶端等宽并始终居中对齐，不再向两侧多伸出一截；
  * - 被点中的卡片轻轻弹起，设备清单关掉后收起选中态。
  *
  * 只负责视觉层（pointer-events:none），点击仍然由卡片原来的事件处理。
@@ -18,6 +18,32 @@ export interface OverviewSpotlight {
 
 /** 看板每次刷新都会重建整块 DOM，记住最后停留的卡片，避免光斑自己跳回第一张。 */
 let rememberedKey = '';
+
+/**
+ * 看板每 15 秒会整体替换 DOM；替换期间鼠标可能停着不动，浏览器不会再派发
+ * :hover / pointerover。所以额外记住最后一次指针位置，重画后按坐标找回仍在
+ * 悬停的卡片。全局只装一份监听，避免反复重画积累监听器。
+ */
+const lastPointer = {x: 0, y: 0, inside: false};
+interface PointerTracker {
+  move: (event: PointerEvent) => void;
+  blur: () => void;
+}
+let activeTracker: PointerTracker | undefined;
+let pointerWatchInstalled = false;
+function installPointerWatch(): void {
+  if (pointerWatchInstalled || typeof window === 'undefined') return;
+  pointerWatchInstalled = true;
+  window.addEventListener('pointermove', (event) => {
+    lastPointer.x = event.clientX;
+    lastPointer.y = event.clientY;
+    activeTracker?.move(event);
+  }, {capture: true, passive: true});
+  window.addEventListener('blur', () => {
+    lastPointer.inside = false;
+    activeTracker?.blur();
+  });
+}
 
 export function attachOverviewSpotlight(row: HTMLElement, selector: string): OverviewSpotlight {
   if (typeof window === 'undefined') return { sync: () => {}, destroy: () => {} };
@@ -41,6 +67,7 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
   let raf = 0;
   let lastTime = 0;
   let destroyed = false;
+  let hovered = false;
   let resizeObserver: ResizeObserver | undefined;
 
   const buttons = (): HTMLButtonElement[] => [...row.querySelectorAll<HTMLButtonElement>(selector)];
@@ -53,9 +80,8 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
     row.style.setProperty('--spot-w', `${Math.max(1, currentW).toFixed(2)}px`);
     row.style.setProperty('--spot-flow', flow.toFixed(3));
     row.style.setProperty('--spot-hit', hit.toFixed(3));
-    // 指示条和光锥都按当前卡片的实际宽度成比例缩放，中心始终对准卡片中心。
-    const bar = Math.max(8, currentW * (0.78 + 0.22 * flow - 0.1 * hit));
-    row.style.setProperty('--spot-bar', `${bar.toFixed(2)}px`);
+    // 光锥和顶部指示条都按当前卡片的实际宽度成比例缩放，中心始终对准卡片中心。
+    // 指示条宽度直接由 CSS 取光锥顶边宽度（0.82 × 30%），这里只更新位置。
     row.style.setProperty('--spot-end', `${(currentX - 22 * flow).toFixed(2)}px`);
   };
 
@@ -150,10 +176,68 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
     return node ? targets.indexOf(node as HTMLButtonElement) : -1;
   };
 
-  const onPointerMove = (event: Event): void => {
-    const next = indexFromEvent(event);
-    if (next >= 0 && next !== index) setIndex(next);
+  // 聚光只跟随鼠标悬停出现：鼠标移到概览卡片上才显示，移出整行立即收起。
+  // 不把可见性绑到 focus / 选中态上，否则点过卡片或页面刷新后会一直固定在原处。
+  const setHovered = (next: boolean): void => {
+    if (destroyed || hovered === next) return;
+    hovered = next;
+    row.classList.toggle('is-spotlight-active', next);
   };
+  const hoveredIndex = (): number => {
+    const direct = targets.findIndex((node) => node.matches(':hover'));
+    if (direct >= 0) return direct;
+    if (!lastPointer.inside || !row.isConnected) return -1;
+    const hit = document.elementFromPoint(lastPointer.x, lastPointer.y)?.closest?.(selector);
+    if (hit && row.contains(hit)) return targets.indexOf(hit as HTMLButtonElement);
+    lastPointer.inside = false;
+    return -1;
+  };
+  const syncHoverState = (): void => {
+    if (destroyed) return;
+    const next = hoveredIndex();
+    if (next >= 0) {
+      lastPointer.inside = true;
+      if (next !== index) setIndex(next, true);
+      setHovered(true);
+      return;
+    }
+    setHovered(false);
+  };
+  const onPointerMove = (event: Event): void => {
+    const pointer = event as PointerEvent;
+    if (typeof pointer.clientX === 'number' && typeof pointer.clientY === 'number') {
+      lastPointer.x = pointer.clientX;
+      lastPointer.y = pointer.clientY;
+    }
+    lastPointer.inside = true;
+    const next = indexFromEvent(event);
+    if (next < 0) return;
+    setHovered(true);
+    if (next !== index) setIndex(next);
+  };
+  const onPointerLeave = (): void => {
+    lastPointer.inside = false;
+    setHovered(false);
+    hit = 0;
+    flow = 0;
+    apply();
+  };
+  const onWindowBlur = (): void => {
+    lastPointer.inside = false;
+    onPointerLeave();
+  };
+  const tracker: PointerTracker = {
+    move: (event) => {
+      if (destroyed || !row.isConnected) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && row.contains(target)) return;
+      lastPointer.inside = false;
+      if (hovered) onPointerLeave();
+    },
+    blur: onWindowBlur,
+  };
+  activeTracker = tracker;
+  installPointerWatch();
   const onFocusIn = (event: Event): void => {
     const next = indexFromEvent(event);
     if (next >= 0 && next !== index) setIndex(next);
@@ -184,15 +268,19 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
     }
     targets.forEach((node) => node.classList.remove('is-selected'));
     hit = 0;
+    syncHoverState();
     wake();
   };
 
+  row.addEventListener('pointerover', onPointerMove);
   row.addEventListener('pointermove', onPointerMove);
-  row.addEventListener('pointerenter', onPointerMove);
+  row.addEventListener('pointerleave', onPointerLeave);
+  row.addEventListener('pointercancel', onPointerLeave);
   row.addEventListener('focusin', onFocusIn);
   row.addEventListener('click', onClick);
   row.addEventListener('animationend', onAnimationEnd);
   document.addEventListener('dashboard:sheet-closed', onSheetClosed);
+  row.classList.remove('is-spotlight-active');
 
   let bootRaf = 0;
   const initialIndex = (): number => {
@@ -211,7 +299,12 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
     targets = buttons();
     const wanted = initialIndex();
     measure();
-    if (rects.length) setIndex(wanted, true);
+    if (rects.length) {
+      setIndex(wanted, true);
+      syncHoverState();
+    } else {
+      setHovered(false);
+    }
   };
 
   const sync = (): void => {
@@ -228,6 +321,7 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
       targets[clamp(index, 0, targets.length - 1)] || targets[0];
     const next = targets.indexOf(wanted);
     setIndex(next >= 0 ? next : 0, true);
+    syncHoverState();
   };
 
   boot();
@@ -242,6 +336,7 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
         targets[clamp(index, 0, targets.length - 1)] || targets[0];
       const next = targets.indexOf(wanted);
       if (next >= 0 && ready) setIndex(next, true);
+      syncHoverState();
     });
     resizeObserver.observe(row);
   }
@@ -254,12 +349,16 @@ export function attachOverviewSpotlight(row: HTMLElement, selector: string): Ove
       if (bootRaf) cancelAnimationFrame(bootRaf);
       raf = 0;
       resizeObserver?.disconnect();
+      row.removeEventListener('pointerover', onPointerMove);
       row.removeEventListener('pointermove', onPointerMove);
-      row.removeEventListener('pointerenter', onPointerMove);
+      row.removeEventListener('pointerleave', onPointerLeave);
+      row.removeEventListener('pointercancel', onPointerLeave);
       row.removeEventListener('focusin', onFocusIn);
       row.removeEventListener('click', onClick);
       row.removeEventListener('animationend', onAnimationEnd);
       document.removeEventListener('dashboard:sheet-closed', onSheetClosed);
+      if (activeTracker === tracker) activeTracker = undefined;
+      row.classList.remove('is-spotlight-active');
       layer.remove();
     },
   };

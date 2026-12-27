@@ -48,15 +48,17 @@ button.dashboard-chip { cursor:pointer; font:inherit; text-align:center; color:i
 button.dashboard-chip:hover { border-color:var(--accent,#7aa7ff); }
 button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
 
-/* 概览 5 张卡片的「聚光追踪」：蓝紫光斑滑到当前卡片，光锥随速度拖尾，顶部指示条伸缩回弹。 */
+/* 概览 5 张卡片的「聚光追踪」：蓝紫光斑滑到当前卡片，光锥随速度拖尾，顶部指示条与光锥顶端等宽。 */
 .dashboard-overview { position:relative; isolation:isolate; margin-top:4px; }
-.dashboard-overview-spotlight { position:absolute; inset:0; z-index:2; pointer-events:none; }
+.dashboard-overview-spotlight { position:absolute; inset:0; z-index:2; pointer-events:none; opacity:0; transition:opacity .16s ease; }
+.dashboard-overview.is-spotlight-active .dashboard-overview-spotlight { opacity:1; }
 .dashboard-overview-beam,
 .dashboard-overview-pool,
 .dashboard-overview-bar { position:absolute; pointer-events:none; will-change:transform,opacity,width,left; }
 .dashboard-overview-beam {
   left:var(--spot-end,var(--spot-x,0px)); top:-4px; width:calc(var(--spot-w,140px) * .82); height:calc(100% + 8px);
   transform:translateX(-50%);
+  /* 顶边宽度 = 0.82 × (65% - 35%) = 0.246 × 卡片宽度，指示条与它保持等宽。 */
   clip-path:polygon(35% 0, 65% 0, 100% 100%, 0 100%);
   background:linear-gradient(180deg, rgb(96 116 255 / 42%), rgb(100 120 255 / 17%) 55%, rgb(105 125 255 / 0%));
   opacity:calc(.55 + var(--spot-flow,0) * .45);
@@ -69,7 +71,7 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
   filter:blur(1px);
 }
 .dashboard-overview-bar {
-  left:var(--spot-x,0px); top:-6px; width:var(--spot-bar,80px); height:3px;
+  left:var(--spot-end,var(--spot-x,0px)); top:-6px; width:calc(var(--spot-w,140px) * .246); height:3px;
   transform:translateX(-50%); border-radius:999px;
   background:linear-gradient(90deg, #8fa2ff, #f4f6ff 50%, #8fa2ff);
   box-shadow:0 0 10px rgb(86 110 255 / .72), 0 0 2px #fff;
@@ -111,6 +113,7 @@ button.dashboard-chip.is-picked { animation:dashboard-chip-spotlight-pop .46s cu
 @media (prefers-reduced-motion:reduce) {
   button.dashboard-chip { transition:none; }
   button.dashboard-chip.is-picked { animation:none; }
+  .dashboard-overview-spotlight { transition:none; }
 }
 /* 点开统计数字后的设备清单 */
 .dashboard-sheet {

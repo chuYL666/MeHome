@@ -116,10 +116,10 @@ fn play_rtsp(
         return Err(net_err(format!("摄像头视频服务返回 {}", describe.status)));
     }
     let track = parse_sdp(&describe.body, url)?;
-    let setup_url = resolve_control(url, track.control.as_deref());
+    let video_setup_url = setup_url(url, track.control.as_deref());
     let setup = connection.request(
         "SETUP",
-        &setup_url,
+        &video_setup_url,
         &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1")],
         false,
     )?;
@@ -131,6 +131,20 @@ fn play_rtsp(
         .get("session")
         .map(|value| value.split(';').next().unwrap_or(value).trim().to_string())
         .filter(|value| !value.is_empty());
+    // 天翼看家云端 SRS 网关要求把 SDP 里的音频轨道也 SETUP 后才能 PLAY，
+    // 否则 PLAY 会先回 200 再立刻回 461 且没有任何视频包。
+    if let Some(audio_control) = track.audio_control.as_deref() {
+        let audio_setup_url = setup_url(url, Some(audio_control));
+        let audio_setup = connection.request(
+            "SETUP",
+            &audio_setup_url,
+            &[("Transport", "RTP/AVP/TCP;unicast;interleaved=2-3")],
+            true,
+        )?;
+        if audio_setup.status != 200 {
+            return Err(net_err(format!("建立音频会话失败（{}）。", audio_setup.status)));
+        }
+    }
     let play = connection.request("PLAY", url, &[("Range", "npt=0.000-")], true)?;
     if play.status != 200 {
         return Err(net_err(format!("启动视频播放失败（{}）。", play.status)));
@@ -241,6 +255,7 @@ struct MediaTrack {
     codec: Codec,
     payload_type: u8,
     control: Option<String>,
+    audio_control: Option<String>,
     parameters: Vec<Vec<u8>>,
 }
 
@@ -250,26 +265,38 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
 }
 
 fn parse_sdp(sdp: &str, base_url: &str) -> Result<MediaTrack> {
-    let mut in_video = false;
+    let mut section = "";
     let mut payload_type: Option<u8> = None;
     let mut codec: Option<Codec> = None;
     let mut clock = 90000u32;
     let mut control: Option<String> = None;
+    let mut audio_control: Option<String> = None;
     let mut fmtp = String::new();
     for raw in sdp.lines() {
         let line = raw.trim_end_matches('\r');
         if let Some(rest) = line.strip_prefix("m=") {
             if rest.starts_with("video ") {
-                in_video = true;
+                section = "video";
                 payload_type = rest.split_whitespace().nth(3).and_then(|value| value.parse::<u8>().ok());
                 control = None;
                 fmtp.clear();
+            } else if rest.starts_with("audio ") {
+                section = "audio";
             } else {
-                in_video = false;
+                section = "";
             }
             continue;
         }
-        if !in_video {
+        if section == "audio" {
+            if let Some(rest) = line.strip_prefix("a=control:") {
+                let value = rest.trim();
+                if !value.is_empty() && value != "*" {
+                    audio_control = Some(value.to_string());
+                }
+            }
+            continue;
+        }
+        if section != "video" {
             continue;
         }
         if let Some(rest) = line.strip_prefix("a=rtpmap:") {
@@ -335,6 +362,7 @@ fn parse_sdp(sdp: &str, base_url: &str) -> Result<MediaTrack> {
         codec,
         payload_type: payload_type.unwrap_or(96),
         control,
+        audio_control,
         parameters,
     })
 }
@@ -357,6 +385,13 @@ fn resolve_control(base_url: &str, control: Option<&str>) -> String {
     };
     base.set_path(&path);
     base.to_string()
+}
+
+/// 天翼看家云端媒体网关只在 DESCRIBE/PLAY 上校验 signid 查询串；
+/// SETUP 的控制地址必须去掉查询串，否则会返回 404。
+fn setup_url(base_url: &str, control: Option<&str>) -> String {
+    let resolved = resolve_control(base_url, control);
+    resolved.split('?').next().unwrap_or(&resolved).to_string()
 }
 
 struct RtspResponse {
@@ -913,13 +948,16 @@ mod tests {
     }
 
     #[test]
-    fn sdp_parses_h264_parameter_sets_and_control() {
-        let sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM4G4g==\r\na=control:trackID=0\r\n";
+    fn sdp_parses_h264_parameter_sets_and_audio_control() {
+        let sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z0IAH5WoFAFuQA==,aM4G4g==\r\na=control:trackID=0\r\nm=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000/1\r\na=control:audio\r\n";
         let track = parse_sdp(sdp, "rtsp://host:554/live/0?token=x").unwrap();
         assert_eq!(track.codec, Codec::H264);
         assert_eq!(track.payload_type, 96);
         assert_eq!(track.parameters.len(), 2);
+        assert_eq!(track.audio_control.as_deref(), Some("audio"));
         assert_eq!(resolve_control("rtsp://host:554/live/0?token=x", track.control.as_deref()), "rtsp://host:554/live/0/trackID=0?token=x");
+        assert_eq!(setup_url("rtsp://host:554/live/0?token=x", track.control.as_deref()), "rtsp://host:554/live/0/trackID=0");
+        assert_eq!(setup_url("rtsp://host:8754/hash/0_1?signid=abc", Some("video")), "rtsp://host:8754/hash/0_1/video");
     }
 
     #[test]
