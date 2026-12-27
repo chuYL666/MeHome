@@ -1,10 +1,10 @@
 {
-  "version": "1.3.45",
-  "notes": "底部导航新增「第三方」页：支持接入小翼管家（短信验证码登录）与移动和家亲 / 移动爱家（密码或短信验证码登录），登录后自动列出摄像头在线状态。小翼管家与和家亲摄像头自动并入九宫格监控，可直接显示实时画面；小翼管家支持监听声音与「流畅 / 高清」画质切换（已修正档位颠倒），和家亲为只读直播画面。",
-  "assetName": "mijia-android-1.3.45-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.45/mijia-android-1.3.45-arm64.apk",
-  "size": 14336940,
-  "sha256": "96727665bb1ae43da9cfbc86dae0287d5691a1d3384fd4048c66c77cd94aeafb"
+  "version": "1.3.46",
+  "notes": "修复安卓端和家亲登录成功但进入云连接失败、九宫格没有摄像头的问题：改用视频云认可的 loginByHJQToken 令牌交换流程，并自动刷新旧版本缓存的不兼容令牌，设备列表与实时流鉴权同步恢复。",
+  "assetName": "mijia-android-1.3.46-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.46/mijia-android-1.3.46-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.46/mijia-android-1.3.46-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.46/mijia-android-1.3.46-arm64.apk",
+  "size": 14228440,
+  "sha256": "4a43cd72665f318cbe00ceb9fb007620c446a77f150c6bde253f80de3743a883"
 }
