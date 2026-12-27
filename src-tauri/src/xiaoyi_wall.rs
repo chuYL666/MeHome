@@ -48,7 +48,7 @@ pub fn run_worker(
 ) -> Result<()> {
     let code = crate::xiaoyi::wall_device_code(did)
         .ok_or_else(|| AppError::new("videoProtocolUnsupported", "小翼管家设备标识无效。", false))?;
-    let mut stream_revision = 1u32;
+    let mut stream_revision = 1u64;
     loop {
         if stop.load(Ordering::Acquire) {
             return Ok(());
@@ -89,7 +89,7 @@ fn play_rtsp(
     listen: &Arc<AtomicBool>,
     quality: &Arc<AtomicU8>,
     selected_quality: u8,
-    stream_revision: u32,
+    stream_revision: u64,
 ) -> Result<bool> {
     let parsed = Url::parse(url).map_err(|_| protocol_err("视频地址格式无效。"))?;
     if parsed.scheme() != "rtsp" {
