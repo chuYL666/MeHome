@@ -1,6 +1,7 @@
 import type {Device,Home} from './types';
 import {api} from './api';
 import {XIAOYI_HOME_ID} from './xiaoyi';
+import {HEJIAQIN_HOME_ID} from './hejiaqin';
 export interface MonitorHousehold{home:Home;devices:Device[];excludedDeviceIds:string[];error?:{message:string}|null}
 export interface MonitorCatalog{scope:string;generation:number;allHomes:boolean;homes:MonitorHousehold[];incomplete:boolean}
 export function selectedMonitorMembers(view:MonitorCatalog):{home:Home;device:Device}[]{
@@ -9,7 +10,7 @@ export function selectedMonitorMembers(view:MonitorCatalog):{home:Home;device:De
 /** 单家庭跟随模式下，共享摄像头所在的虚拟家庭要一并留在九宫格里。 */
 export function scopeMonitorCatalog(view:MonitorCatalog,homeId:string|null):MonitorCatalog{
  if(view.allHomes||!homeId)return view;
- const homes=view.homes.filter(entry=>entry.home.id===homeId||entry.home.shared||entry.home.id===XIAOYI_HOME_ID);
+ const homes=view.homes.filter(entry=>entry.home.id===homeId||entry.home.shared||entry.home.id===XIAOYI_HOME_ID||entry.home.id===HEJIAQIN_HOME_ID);
  return homes.length?{...view,homes}:view;
 }
 export class MonitorCatalogController{

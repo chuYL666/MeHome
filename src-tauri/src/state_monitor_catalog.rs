@@ -43,10 +43,17 @@ impl AppState {
                 .monitor
                 .excluded_device_ids;
         }
-        // 小翼管家等第三方摄像头也进入九宫格花名册，和米家摄像头共用同一套选择/分页。
+        // 小翼管家、和家亲等第三方摄像头也进入九宫格花名册，和米家摄像头共用同一套选择/分页。
         if let Some(mut household) = crate::xiaoyi::wall_household().await {
             household.excluded_device_ids = store
                 .view(&scope, crate::xiaoyi::WALL_HOME_ID)?
+                .monitor
+                .excluded_device_ids;
+            homes.push(household);
+        }
+        if let Some(mut household) = crate::hejiaqin::wall_household().await {
+            household.excluded_device_ids = store
+                .view(&scope, crate::hejiaqin::WALL_HOME_ID)?
                 .monitor
                 .excluded_device_ids;
             homes.push(household);

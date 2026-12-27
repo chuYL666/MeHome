@@ -84,6 +84,20 @@ pub fn device_features(device: &crate::models::Device) -> Features {
             talk_format: None,
         };
     }
+    if device.model == crate::hejiaqin::WALL_MODEL {
+        return Features {
+            qualities: Vec::new(),
+            listen: false,
+            talk: false,
+            ptz: false,
+            zoom: false,
+            playback: false,
+            care: false,
+            reason: None,
+            lenses: None,
+            talk_format: None,
+        };
+    }
     let mut result = features_for(&device.model, device.firmware_version.as_deref());
     if device.shared_read_only {
         result.talk = false;

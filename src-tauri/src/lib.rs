@@ -24,6 +24,8 @@ mod haier;
 mod lan_camera;
 mod xiaoyi;
 mod xiaoyi_wall;
+mod hejiaqin;
+mod hejiaqin_wall;
 mod midea;
 mod narwal;
 mod panasonic_tv;
@@ -1505,6 +1507,7 @@ mod desktop {
                 crate::ecovacs::install(app.handle());
                 crate::ezviz::install(app.handle());
                 crate::xiaoyi::install(app.handle());
+                crate::hejiaqin::install(app.handle());
                 crate::gree::install(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
@@ -1699,6 +1702,13 @@ mod desktop {
                 crate::xiaoyi::xiaoyi_qr_poll,
                 crate::xiaoyi::xiaoyi_logout,
                 crate::xiaoyi::xiaoyi_media_url,
+                crate::hejiaqin::hejiaqin_snapshot,
+                crate::hejiaqin::hejiaqin_refresh,
+                crate::hejiaqin::hejiaqin_send_code,
+                crate::hejiaqin::hejiaqin_login,
+                crate::hejiaqin::hejiaqin_password_login,
+                crate::hejiaqin::hejiaqin_logout,
+                crate::hejiaqin::hejiaqin_media_url,
                 crate::gree::gree_snapshot,
                 crate::gree::gree_refresh,
                 crate::gree::gree_discover,

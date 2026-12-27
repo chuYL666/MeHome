@@ -8,6 +8,7 @@ import {getCurrentWindow} from '@tauri-apps/api/window';
 import {api} from './api';
 import {scopeMonitorCatalog} from './monitor-catalog';
 import {XIAOYI_HOME_ID} from './xiaoyi';
+import {HEJIAQIN_HOME_ID} from './hejiaqin';
 import {normalizeError} from './logic';
 import {setupDesktopFrame} from './ui/desktop-frame';
 import {nativeFullscreen,setNativeFullscreen} from './desktop-fullscreen';
@@ -58,7 +59,7 @@ function homeName(id:string):string{return homes.find(h=>h.home.id===id)?.home.n
 function openHomeMenu():void{
  if(homeMenu){closeHomeMenu();return;}
  if(hasOpenDropdown())return;
- const items=homes.filter(h=>!h.error&&h.home.id!==XIAOYI_HOME_ID).map(h=>({value:h.home.id,label:`${h.home.name}${h.home.shared?' · 共享':''}${h.home.id===currentHome?'（当前）':''}`,selected:h.home.id===currentHome}));
+ const items=homes.filter(h=>!h.error&&h.home.id!==XIAOYI_HOME_ID&&h.home.id!==HEJIAQIN_HOME_ID).map(h=>({value:h.home.id,label:`${h.home.name}${h.home.shared?' · 共享':''}${h.home.id===currentHome?'（当前）':''}`,selected:h.home.id===currentHome}));
  if(!items.length){report('当前账号没有可切换的家庭。');return;}
  homeMenu=dropdownMenu({label:'切换监控家庭',id:'monitor-home-menu',className:'monitor-home-menu',selection:true,items,
   choose:value=>{const id=value;closeHomeMenu();if(id===currentHome)return;void switchHome(id);}});

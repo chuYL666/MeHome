@@ -2,6 +2,7 @@ import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, ty
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import type {EzvizSnapshot} from '../ezviz';
 import type {XiaoyiSnapshot} from '../xiaoyi';
+import type {HejiaqinSnapshot} from '../hejiaqin';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {DaikinSnapshot, DiscoveredDaikin} from '../daikin';
 import type {GreeSnapshot, DiscoveredGree} from '../gree';
@@ -157,6 +158,21 @@ export interface XiaoyiHost {
   fetchMedia: (deviceId: string, quality?: string) => Promise<void>;
 }
 
+export interface HejiaqinHost {
+  snapshot: () => HejiaqinSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  login: (phone: string, code: string) => Promise<void>;
+  passwordLogin: (phone: string, password: string) => Promise<void>;
+  sendCode: (phone: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  openDevice: (id: string) => void;
+  closeDevice: () => void;
+  openLive: (id: string) => void;
+}
+
 const onlineBadge = (online: boolean): HTMLElement => element('span', `third-party-status${online ? ' is-online' : ''}`, online ? '在线' : '离线');
 
 /** 卡片上的圆形电源快捷开关，和小米设备卡片右上角的开关一致。 */
@@ -206,9 +222,9 @@ function mideaSummary(device: MideaDevice): string {
 }
 
 /** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost, ecovacs?: EcovacsHost, xiaoyi?: XiaoyiHost): HTMLElement {
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, daikin?: DaikinHost, gree?: GreeHost, tclAc?: TclAcHost, narwal?: NarwalHost, panasonicTv?: PanasonicTvHost, ecovacs?: EcovacsHost, xiaoyi?: XiaoyiHost, hejiaqin?: HejiaqinHost): HTMLElement {
   const room = element('section', 'third-party-room');
-  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(xiaoyi ? ['小翼管家 / 天翼看家'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(xiaoyi ? ['小翼管家 / 天翼看家'] : []), ...(hejiaqin ? ['和家亲 / 移动爱家'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(daikin ? ['大金空调'] : []), ...(gree ? ['格力空调'] : []), ...(tclAc ? ['TCL 空调'] : []), ...(narwal ? ['云鲸扫地机器人'] : []), ...(panasonicTv ? ['松下电视'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
@@ -219,6 +235,7 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
   if (midea) room.append(mideaSection(midea));
   if (ezviz) room.append(ezvizSection(ezviz));
   if (xiaoyi) room.append(xiaoyiSection(xiaoyi));
+  if (hejiaqin) room.append(hejiaqinSection(hejiaqin));
   if (lanCamera) room.append(lanCameraSection(lanCamera));
   if (daikin) room.append(daikinSection(daikin));
   if (gree) room.append(greeSection(gree));
@@ -1290,6 +1307,188 @@ export function xiaoyiDevicePage(host: XiaoyiHost, deviceId: string): HTMLElemen
     mediaBox.append(element('div', 'xiaoyi-media-url-row', input, copy));
   }
   mediaBox.append(element('p', 'third-party-hint', '当前提供天翼看家实时流 RTSP 地址，可复制到支持 RTSP 的播放器/客户端播放；若设备离线或未开通云存储，请先在官方 App 确认。'));
+  page.append(mediaBox);
+  return page;
+}
+
+
+let hejiaqinLoginOpen = false;
+let hejiaqinLoginMode: 'password' | 'sms' = 'password';
+let hejiaqinPhoneDraft = '';
+let hejiaqinCodeDraft = '';
+
+function hejiaqinLoginForm(host: HejiaqinHost, state: HejiaqinSnapshot, failure?: string): HTMLElement {
+  if (failure || state.smsSent) hejiaqinLoginOpen = true;
+
+  const phone = document.createElement('input');
+  phone.type = 'tel'; phone.inputMode = 'numeric'; phone.autocomplete = 'tel'; phone.maxLength = 11;
+  phone.placeholder = '和家亲绑定手机号'; phone.className = 'third-party-input'; phone.value = hejiaqinPhoneDraft;
+  const code = document.createElement('input');
+  code.type = 'text'; code.inputMode = 'numeric'; code.autocomplete = 'one-time-code'; code.maxLength = 6;
+  code.placeholder = '6 位短信验证码'; code.className = 'third-party-input'; code.value = hejiaqinCodeDraft;
+  const send = element('button', 'third-party-link', host.busy() ? '发送中…' : '发送验证码');
+  send.type = 'button'; send.disabled = host.busy() || hejiaqinPhoneDraft.length !== 11;
+  const smsSubmit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在登录…' : '登录');
+  smsSubmit.type = 'submit'; smsSubmit.disabled = host.busy();
+  phone.addEventListener('input', () => {
+    hejiaqinPhoneDraft = phone.value.replace(/\D/g, '').slice(0, 11);
+    if (phone.value !== hejiaqinPhoneDraft) phone.value = hejiaqinPhoneDraft;
+    send.disabled = host.busy() || hejiaqinPhoneDraft.length !== 11;
+  });
+  code.addEventListener('input', () => {
+    hejiaqinCodeDraft = code.value.replace(/\D/g, '').slice(0, 6);
+    if (code.value !== hejiaqinCodeDraft) code.value = hejiaqinCodeDraft;
+  });
+  send.addEventListener('click', () => { hejiaqinLoginOpen = true; void host.sendCode(hejiaqinPhoneDraft); });
+  const smsForm = element('form', 'xiaoyi-sms-form',
+    element('label', 'third-party-field', element('span', '', '手机号'), phone),
+    element('label', 'third-party-field', element('span', '', '验证码'), code, send),
+    state.smsSent ? element('p', 'third-party-hint xiaoyi-success', '验证码已发送，请输入手机收到的 6 位验证码。') : null,
+    element('p', 'third-party-hint', '使用和家亲 / 移动爱家绑定手机号登录；会话令牌只保存在本机。'),
+    failure ? element('p', 'third-party-error', failure) : null,
+    smsSubmit);
+  smsForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    hejiaqinLoginOpen = true;
+    void host.login(hejiaqinPhoneDraft, hejiaqinCodeDraft);
+  });
+
+  const passwordPhone = document.createElement('input');
+  passwordPhone.type = 'tel'; passwordPhone.inputMode = 'numeric'; passwordPhone.autocomplete = 'tel'; passwordPhone.maxLength = 11;
+  passwordPhone.placeholder = '和家亲绑定手机号'; passwordPhone.className = 'third-party-input'; passwordPhone.value = hejiaqinPhoneDraft;
+  const password = document.createElement('input');
+  password.type = 'password'; password.autocomplete = 'current-password'; password.placeholder = '和家亲登录密码'; password.className = 'third-party-input';
+  const passwordSubmit = element('button', 'button button-primary third-party-submit', host.busy() ? '正在登录…' : '登录');
+  passwordSubmit.type = 'submit'; passwordSubmit.disabled = host.busy();
+  passwordPhone.addEventListener('input', () => {
+    hejiaqinPhoneDraft = passwordPhone.value.replace(/\D/g, '').slice(0, 11);
+    if (passwordPhone.value !== hejiaqinPhoneDraft) passwordPhone.value = hejiaqinPhoneDraft;
+  });
+  const passwordForm = element('form', 'xiaoyi-sms-form',
+    element('label', 'third-party-field', element('span', '', '手机号'), passwordPhone),
+    element('label', 'third-party-field', element('span', '', '密码'), password),
+    element('p', 'third-party-hint', '使用和家亲 App 账号密码登录；密码只用于本次登录校验，不会保存在本机。'),
+    failure ? element('p', 'third-party-error', failure) : null,
+    passwordSubmit);
+  passwordForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (host.busy()) return;
+    if (!hejiaqinPhoneDraft || !password.value) return;
+    hejiaqinLoginOpen = true;
+    void host.passwordLogin(hejiaqinPhoneDraft, password.value);
+  });
+
+  const passwordTab = element('button', 'xiaoyi-login-tab', '密码登录');
+  const smsTab = element('button', 'xiaoyi-login-tab', '短信登录');
+  passwordTab.type = 'button'; smsTab.type = 'button';
+  const setMode = (mode: 'password' | 'sms') => {
+    hejiaqinLoginMode = mode;
+    passwordTab.classList.toggle('is-active', mode === 'password');
+    smsTab.classList.toggle('is-active', mode === 'sms');
+    passwordTab.setAttribute('aria-selected', String(mode === 'password'));
+    smsTab.setAttribute('aria-selected', String(mode === 'sms'));
+    passwordForm.hidden = mode !== 'password';
+    smsForm.hidden = mode !== 'sms';
+  };
+  passwordTab.addEventListener('click', () => setMode('password'));
+  smsTab.addEventListener('click', () => setMode('sms'));
+  setMode(hejiaqinLoginMode);
+
+  const panel = element('div', 'third-party-login xiaoyi-login', element('div', 'xiaoyi-login-tabs', passwordTab, smsTab), passwordForm, smsForm);
+  panel.hidden = !hejiaqinLoginOpen;
+  const toggle = element('button', 'third-party-login-toggle',
+    element('span', 'third-party-brand-dot is-hejiaqin'),
+    element('span', 'third-party-login-brand', '和家亲 / 移动爱家'),
+    element('span', 'third-party-login-action', hejiaqinLoginOpen ? '收起' : '点击登录'),
+    icon('chevron'));
+  toggle.type = 'button'; toggle.setAttribute('aria-expanded', String(hejiaqinLoginOpen));
+  const fold = element('section', `third-party-login-fold${hejiaqinLoginOpen ? ' is-open' : ''}`, toggle, panel);
+  toggle.addEventListener('click', () => {
+    const next = panel.hidden;
+    hejiaqinLoginOpen = next; panel.hidden = !next;
+    fold.classList.toggle('is-open', next);
+    toggle.setAttribute('aria-expanded', String(next));
+    const action = toggle.querySelector<HTMLElement>('.third-party-login-action');
+    if (action) action.textContent = next ? '收起' : '点击登录';
+  });
+  return fold;
+}
+
+function hejiaqinSection(host: HejiaqinHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-hejiaqin');
+  const snapshot = host.snapshot();
+  if (!snapshot && host.loading()) {
+    section.append(element('p', 'third-party-loading', '正在读取和家亲设备…'));
+    return section;
+  }
+  const state = snapshot ?? {loggedIn: false, account: null, connected: false, loading: false, error: null, devices: [], smsSent: false};
+  const failure = host.error() ?? state.error ?? undefined;
+  if (!state.loggedIn) {
+    section.append(hejiaqinLoginForm(host, state, failure));
+    return section;
+  }
+  const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '已连接和家亲云' : '和家亲云连接未建立');
+  section.append(providerToolbar(`和家亲 / 移动爱家 · ${state.account ?? '已登录'}`, gateway, host.busy() || state.loading, () => { void host.refresh(); }, () => { void host.logout(); }));
+  if (failure) section.append(element('p', 'third-party-error', failure));
+  if (!state.devices.length) {
+    section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取和家亲设备…' : '和家亲账号下暂无摄像头。'));
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online));
+    const summary = [device.categoryLabel || '和家亲摄像头', device.ptz ? '支持云台' : ''].filter(Boolean).join(' · ');
+    grid.append(cardShell(device, top, device.model || '和家亲摄像头', summary, false, () => host.openDevice(device.id)));
+  }
+  section.append(grid);
+  return section;
+}
+
+/** 和家亲摄像头详情：设备信息与直接进入九宫格实时画面的入口。 */
+export function hejiaqinDevicePage(host: HejiaqinHost, deviceId: string): HTMLElement {
+  const page = element('section', 'third-party-device-page');
+  const snapshot = host.snapshot();
+  const device = snapshot?.devices.find(item => item.id === deviceId);
+  const back = element('button', 'third-party-back', '返回第三方智能'); back.type = 'button';
+  back.addEventListener('click', () => host.closeDevice());
+  if (!device) {
+    page.append(back, element('p', 'third-party-empty', '没有找到这台和家亲摄像头，可能已被移除。'));
+    return page;
+  }
+  page.append(
+    element('header', 'third-party-device-head',
+      back,
+      element('div', 'third-party-device-title', element('h2', '', device.name), onlineBadge(device.online), element('span', 'third-party-device-model', device.model || device.categoryLabel))),
+  );
+  const failure = host.error() ?? snapshot?.error ?? undefined;
+  if (failure) page.append(element('p', 'third-party-error', failure));
+  const rows: [string, string][] = [
+    ['类型', device.categoryLabel || '和家亲摄像头'],
+    ['型号', device.model || '--'],
+    ['设备编号', device.id],
+    ['在线状态', device.online ? '在线' : '离线'],
+    ['固件版本', device.firmware || '--'],
+    ['云台控制', device.ptz ? '支持' : '不支持'],
+    ['接入方式', '和家亲云（H.265 FLV 转封装）'],
+  ];
+  const box = element('div', 'third-party-section');
+  box.append(element('h3', '', '设备信息'));
+  for (const [label, value] of rows) {
+    box.append(element('div', 'third-party-attr third-party-reading', element('span', 'third-party-attr-label', label), element('span', 'third-party-attr-value', value)));
+  }
+  page.append(box);
+
+  const live = element('button', 'button button-small button-primary', '在九宫格中查看实时画面');
+  live.type = 'button';
+  live.addEventListener('click', () => host.openLive(device.id));
+  const refresh = element('button', 'button button-small button-secondary', snapshot?.loading ? '刷新中…' : '刷新状态');
+  refresh.type = 'button'; refresh.disabled = !!snapshot?.loading;
+  refresh.addEventListener('click', () => { void host.refresh(); });
+  const mediaBox = element('div', 'third-party-section xiaoyi-media');
+  mediaBox.append(element('h3', '', '实时画面'));
+  mediaBox.append(element('div', 'xiaoyi-media-actions', live, refresh));
+  mediaBox.append(element('p', 'third-party-hint', '点击后会在九宫格中直接打开这台摄像头的实时画面；和家亲云端返回 H.265 FLV 流，由监控播放器自动转封装播放，首帧可能需要几秒。若显示离线，请先在和家亲 App 确认设备在线。'));
   page.append(mediaBox);
   return page;
 }

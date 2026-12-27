@@ -210,6 +210,7 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 :root[data-theme="dark"] .third-party-reserve-state.is-on { color:#69d5ab; }
 
 .third-party-brand-dot.is-xiaoyi { background:linear-gradient(135deg,#0052d9,#38a3ff); }
+.third-party-brand-dot.is-hejiaqin { background:linear-gradient(135deg,#0085d0,#31c4ff); }
 .xiaoyi-login { gap:8px; }
 .xiaoyi-login[hidden], .xiaoyi-login-pane[hidden], .xiaoyi-sms-form[hidden] { display:none; }
 .xiaoyi-login-tabs { display:flex; gap:6px; }

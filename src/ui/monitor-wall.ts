@@ -12,6 +12,7 @@ import {selectedMonitorMembers,type MonitorCatalog} from '../monitor-catalog';
 import {cameraLensCount} from '../camera-profiles';
 import {deviceVisible,readDeviceStatusFilter,type DeviceStatusFilter} from '../device-status-filter';
 import {isXiaoyiWallDid} from '../xiaoyi';
+import {isHejiaqinWallDid} from '../hejiaqin';
 type WallScope=Pick<MonitorContext,'allHomes'|'memberHomes'|'homeNames'>;
 type WallSelection={snapshot:HomeSnapshot;excluded:readonly string[];scope?:WallScope;account?:string};
 
@@ -87,7 +88,7 @@ export class MonitorWall {
   const chosen=this.chosenDids;
   // 用户以前勾选过自定义九宫格名单时，新登录的小翼管家摄像头也自动加进去，避免登录后仍不显示。
   if(chosen){
-   const fresh=eligible.filter(d=>isXiaoyiWallDid(d.did)&&!chosen.has(d.did));
+   const fresh=eligible.filter(d=>(isXiaoyiWallDid(d.did)||isHejiaqinWallDid(d.did))&&!chosen.has(d.did));
    if(fresh.length){for(const d of fresh)chosen.add(d.did);writeMonitorVisible(this.visibleKey,[...chosen]);}
   }
   const byId=new Map((chosen?eligible.filter(d=>chosen.has(d.did)):eligible).map(device=>[device.did,device]));
@@ -426,7 +427,7 @@ export class MonitorWall {
    screenshot:(revision,png)=>this.connection.screenshot(device.did,revision,png),
    context:this.context?{homeId:this.context.memberHomes?.[device.did]??this.context.homeId,generation:this.context.generation,did:device.did}:undefined,
    label:this.context?.allHomes?`${device.name} · ${this.context.homeNames?.[this.context.memberHomes?.[device.did]??'']} · ${device.roomName||'未分配房间'}`:undefined,
-   open:()=>{if(isXiaoyiWallDid(device.did)){this.toggleFullscreenInWall(tile);return;}if(this.detail?.tile===tile)void this.closeDetail();else void this.openDetail(tile);},
+   open:()=>{if(isXiaoyiWallDid(device.did)||isHejiaqinWallDid(device.did)){this.toggleFullscreenInWall(tile);return;}if(this.detail?.tile===tile)void this.closeDetail();else void this.openDetail(tile);},
    detailCommand:(revision,operation)=>{const d=this.detail;if(!d||d.tile!==tile||d.revision!==revision)throw Error('详情连接已关闭。');return this.connection.detailCommand(device.did,revision,d.leaseId,operation);},
    microphone:(revision,packet):Promise<void>=>{
     const d=this.detail;if(d&&d.tile===tile){if(d.revision!==revision)throw Error('对讲连接已关闭。');return this.connection.microphone(device.did,revision,d.leaseId,packet);}
