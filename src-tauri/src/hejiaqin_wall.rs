@@ -10,7 +10,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use futures_util::StreamExt;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     Arc,
 };
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ pub fn run_worker(
     authenticated: &Arc<AtomicU64>,
     started: Instant,
     _listen: &Arc<AtomicBool>,
+    _quality: &Arc<AtomicU8>,
 ) -> Result<()> {
     let code = crate::hejiaqin::wall_device_code(did)
         .ok_or_else(|| AppError::new("videoProtocolUnsupported", "和家亲设备标识无效。", false))?;

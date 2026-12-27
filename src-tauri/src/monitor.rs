@@ -202,7 +202,7 @@ impl Group {
                         group_generation,
                         did.clone(),
                         ticket,
-                        move |tx, stop, poll, last_frame, authenticated, started, listen| {
+                        move |tx, stop, poll, last_frame, authenticated, started, listen, quality| {
                             if xiaoyi {
                                 crate::xiaoyi_wall::run_worker(
                                     &did,
@@ -213,6 +213,7 @@ impl Group {
                                     authenticated,
                                     started,
                                     listen,
+                                    quality,
                                 )
                             } else {
                                 crate::hejiaqin_wall::run_worker(
@@ -224,9 +225,11 @@ impl Group {
                                     authenticated,
                                     started,
                                     listen,
+                                    quality,
                                 )
                             }
                         },
+                        xiaoyi,
                     );
                 }
                 let retry = if !initial {

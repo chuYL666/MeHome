@@ -35,7 +35,7 @@ use serde_json::json;
 use std::{
     net::Ipv4Addr,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
         mpsc::sync_channel,
         Arc, Mutex,
     },
@@ -1375,9 +1375,10 @@ impl Sessions {
         did: String,
         ticket: u64,
         worker: F,
+        supports_quality: bool,
     ) -> Result<String>
     where
-        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant, &Arc<AtomicBool>) -> Result<()>
+        F: FnOnce(&queue::Sender, &Arc<AtomicBool>, &Arc<AtomicU64>, &Arc<AtomicU64>, &Arc<AtomicU64>, Instant, &Arc<AtomicBool>, &Arc<AtomicU8>) -> Result<()>
             + Send
             + 'static,
     {
@@ -1394,6 +1395,8 @@ impl Sessions {
         let (commands, requests) = sync_channel::<media_control::Request>(8);
         let listen = Arc::new(AtomicBool::new(false));
         let command_listen = listen.clone();
+        let quality = Arc::new(AtomicU8::new(0));
+        let command_quality = supports_quality.then(|| quality.clone());
         std::thread::Builder::new()
             .name("monitor-external-commands".into())
             .spawn(move || {
@@ -1410,6 +1413,20 @@ impl Sessions {
                                 ..Reply::default()
                             })
                         }
+                        Operation::Quality { quality } => match command_quality.as_ref() {
+                            Some(target) => match quality.trim().to_ascii_lowercase().as_str() {
+                                "0" | "sd" | "low" | "标清" | "流畅" => {
+                                    target.store(0, Ordering::Release);
+                                    Ok(Reply { state: "quality", ..Reply::default() })
+                                }
+                                "1" | "hd" | "high" | "高清" => {
+                                    target.store(1, Ordering::Release);
+                                    Ok(Reply { state: "quality", ..Reply::default() })
+                                }
+                                _ => Err(AppError::invalid("此摄像头不支持所选画质。")),
+                            },
+                            None => Err(AppError::invalid("当前第三方摄像头暂不支持此操作。")),
+                        },
                         Operation::Talk { enabled: false } => Ok(Reply {
                             state: "talk-stopped",
                             ..Reply::default()
@@ -1439,6 +1456,7 @@ impl Sessions {
                 &worker_authenticated,
                 started,
                 &listen,
+                &quality,
             );
             let ended = match result {
                 Ok(()) => {

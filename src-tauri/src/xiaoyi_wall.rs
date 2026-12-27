@@ -12,7 +12,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -44,15 +44,39 @@ pub fn run_worker(
     authenticated: &Arc<AtomicU64>,
     started: Instant,
     listen: &Arc<AtomicBool>,
+    quality: &Arc<AtomicU8>,
 ) -> Result<()> {
     let code = crate::xiaoyi::wall_device_code(did)
         .ok_or_else(|| AppError::new("videoProtocolUnsupported", "小翼管家设备标识无效。", false))?;
-    let media = tauri::async_runtime::block_on(crate::xiaoyi::media_url_for(code, Some("1")))
-        .map_err(|message| AppError::new("videoCloudError", message, true))?;
-    if stop.load(Ordering::Acquire) {
+    let mut stream_revision = 1u32;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let desired = quality.load(Ordering::Acquire);
+        let selected = if desired == 0 { "0" } else { "1" };
+        let media = tauri::async_runtime::block_on(crate::xiaoyi::media_url_for(code, Some(selected)))
+            .map_err(|message| AppError::new("videoCloudError", message, true))?;
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if play_rtsp(
+            &media.url,
+            tx,
+            stop,
+            last_frame,
+            authenticated,
+            started,
+            listen,
+            quality,
+            desired,
+            stream_revision,
+        )? {
+            stream_revision = stream_revision.saturating_add(1);
+            continue;
+        }
         return Ok(());
     }
-    play_rtsp(&media.url, tx, stop, last_frame, authenticated, started, listen)
 }
 
 fn play_rtsp(
@@ -63,7 +87,10 @@ fn play_rtsp(
     authenticated: &Arc<AtomicU64>,
     started: Instant,
     listen: &Arc<AtomicBool>,
-) -> Result<()> {
+    quality: &Arc<AtomicU8>,
+    selected_quality: u8,
+    stream_revision: u32,
+) -> Result<bool> {
     let parsed = Url::parse(url).map_err(|_| protocol_err("视频地址格式无效。"))?;
     if parsed.scheme() != "rtsp" {
         return Err(protocol_err("小翼管家返回了暂不支持的流协议。"));
@@ -164,12 +191,16 @@ fn play_rtsp(
     loop {
         if stop.load(Ordering::Acquire) {
             let _ = connection.send_only("TEARDOWN", url, &[], true);
-            return Ok(());
+            return Ok(false);
+        }
+        if quality.load(Ordering::Acquire) != selected_quality {
+            let _ = connection.send_only("TEARDOWN", url, &[], true);
+            return Ok(true);
         }
         if last_keepalive.elapsed() >= KEEPALIVE_INTERVAL {
             if let Err(error) = connection.send_only("OPTIONS", url, &[], true) {
                 if stop.load(Ordering::Acquire) {
-                    return Ok(());
+                    return Ok(false);
                 }
                 return Err(net_err(format!("视频连接保活失败：{}", error.message)));
             }
@@ -188,7 +219,7 @@ fn play_rtsp(
                                 if rtp.payload_type == audio.payload_type && !rtp.payload.is_empty() {
                                     let event = Event {
                                         media_generation: 1,
-                                        stream_revision: 1,
+                                        stream_revision,
                                         codec: Some(audio.codec.name()),
                                         sample_rate: Some(audio.sample_rate),
                                         data: Some(STANDARD.encode(rtp.payload)),
@@ -228,7 +259,7 @@ fn play_rtsp(
                         let event = Event {
                             keyframe: Some(decoded.keyframe),
                             media_generation: 1,
-                            stream_revision: 1,
+                            stream_revision,
                             codec: Some(if codec_number == 4 { "h264" } else { "hevc" }),
                             data: Some(STANDARD.encode(bytes)),
                             timestamp: Some(decoded.time_ms),

@@ -72,7 +72,10 @@ pub fn features(model: &str) -> Features {
 pub fn device_features(device: &crate::models::Device) -> Features {
     if device.model == crate::xiaoyi::WALL_MODEL {
         return Features {
-            qualities: Vec::new(),
+            qualities: vec![
+                Quality { id: "sd", label: "流畅", wire_value: 1 },
+                Quality { id: "hd", label: "高清", wire_value: 2 },
+            ],
             listen: true,
             talk: false,
             ptz: false,
