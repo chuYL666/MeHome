@@ -193,15 +193,12 @@ fn account_path() -> Option<std::path::PathBuf> {
 
 fn load_account() -> Option<Account> {
     let path = account_path()?;
-    let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    crate::secret_store::load_json(&path)
 }
 
 fn save_account(account: &Account) {
     if let Some(path) = account_path() {
-        if let Ok(bytes) = serde_json::to_vec(account) {
-            let _ = crate::app_settings::atomic_write(&path, &bytes);
-        }
+        let _ = crate::secret_store::save_json(&path, account);
     }
 }
 

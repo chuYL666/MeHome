@@ -68,6 +68,7 @@ mod local_secret;
 #[cfg(feature = "desktop")]
 pub mod mcp;
 pub mod resource_policy;
+pub mod secret_store;
 #[cfg(feature = "desktop")]
 mod resources;
 #[cfg(feature = "desktop")]

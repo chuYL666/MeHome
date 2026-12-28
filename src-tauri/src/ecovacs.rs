@@ -139,16 +139,13 @@ fn account_path() -> Option<std::path::PathBuf> {
 
 fn load_account() -> Option<Account> {
     let path = account_path()?;
-    let bytes = std::fs::read(path).ok()?;
-    let account: Account = serde_json::from_slice(&bytes).ok()?;
+    let account: Account = crate::secret_store::load_json(&path)?;
     if account.expires_at > now() { Some(account) } else { None }
 }
 
 fn save_account(account: &Account) {
     if let Some(path) = account_path() {
-        if let Ok(bytes) = serde_json::to_vec(account) {
-            let _ = crate::app_settings::atomic_write(&path, &bytes);
-        }
+        let _ = crate::secret_store::save_json(&path, account);
     }
 }
 

@@ -1031,15 +1031,12 @@ fn account_path() -> Option<std::path::PathBuf> {
 
 fn load_account() -> Option<Account> {
     let path = account_path()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    crate::secret_store::load_json(&path)
 }
 
 fn save_account(account: &Account) {
     if let Some(path) = account_path() {
-        if let Ok(text) = serde_json::to_string_pretty(account) {
-            let _ = std::fs::write(path, text);
-        }
+        let _ = crate::secret_store::save_json(&path, account);
     }
 }
 

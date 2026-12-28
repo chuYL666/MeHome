@@ -89,8 +89,7 @@ fn store_path() -> Option<std::path::PathBuf> {
 
 fn load_cameras() -> Vec<StoredCamera> {
     let Some(path) = store_path() else { return Vec::new() };
-    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
-    let Ok(cameras) = serde_json::from_slice::<Vec<LanCamera>>(&bytes) else { return Vec::new() };
+    let Some(cameras) = crate::secret_store::load_json::<Vec<LanCamera>>(&path) else { return Vec::new() };
     cameras
         .into_iter()
         .map(|camera| StoredCamera {
@@ -104,8 +103,7 @@ fn load_cameras() -> Vec<StoredCamera> {
 fn save_cameras(cameras: &[StoredCamera]) -> Result<(), String> {
     let Some(path) = store_path() else { return Err("无法取得本地存储目录。".into()) };
     let raw: Vec<LanCamera> = cameras.iter().map(|entry| entry.camera.clone()).collect();
-    let bytes = serde_json::to_vec(&raw).map_err(|_| "保存局域网摄像头失败。".to_string())?;
-    crate::app_settings::atomic_write(&path, &bytes).map_err(|_| "保存局域网摄像头失败。".to_string())
+    crate::secret_store::save_json(&path, &raw).map_err(|_| "保存局域网摄像头失败。".to_string())
 }
 
 fn emit(app: &AppHandle) {
