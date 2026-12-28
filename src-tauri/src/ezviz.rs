@@ -24,6 +24,35 @@ const TERMINAL_NAME_B64: &str = "SGFzc2lv";
 const LOGIN_VERSION: &str = "7.9.9.261119";
 const PENDING_TTL_SECONDS: i64 = 300;
 
+/// 验证码通道。
+///
+/// 账号开启「终端绑定」后，密码登录会返回 6002，需要二次验证。萤石提供两条路：
+/// 把验证码推给账号的受信任设备（手机上的萤石 App），或发短信到绑定手机。
+/// 大陆账号多数只能走短信：受信任设备端点在这些账号上会回「手机号或用户名错误」，
+/// 既不下发短信也不推送 App，看起来就是「点了发送什么都没收到」。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodeChannel {
+    TrustedDevice,
+    Sms,
+}
+
+impl CodeChannel {
+    fn as_str(self) -> &'static str {
+        match self {
+            CodeChannel::TrustedDevice => "trustedDevice",
+            CodeChannel::Sms => "sms",
+        }
+    }
+
+    /// 提交验证码时登录表单的 msgType：受信任设备 4，短信 3。
+    fn login_msg_type(self) -> &'static str {
+        match self {
+            CodeChannel::TrustedDevice => "4",
+            CodeChannel::Sms => "3",
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Account {
@@ -56,6 +85,8 @@ pub struct EzvizSnapshot {
     pub error: Option<String>,
     pub devices: Vec<EzvizDeviceView>,
     pub code_required: bool,
+    /// 验证码走的是哪条通道：`trustedDevice`（萤石 App 推送）或 `sms`（短信）。
+    pub code_channel: Option<String>,
 }
 
 struct PendingLogin {
@@ -63,6 +94,7 @@ struct PendingLogin {
     password: String,
     feature_code: String,
     access_token: Option<String>,
+    channel: CodeChannel,
     expires_at: i64,
 }
 
@@ -84,15 +116,20 @@ impl EzvizState {
         let pending = inner
             .pending
             .as_ref()
-            .map(|pending| pending.expires_at > now())
-            .unwrap_or(false);
+            .filter(|pending| pending.expires_at > now())
+            .map(|pending| pending.channel);
         EzvizSnapshot {
             logged_in: inner.account.is_some(),
             account: inner.account.as_ref().map(|account| mask_account(&account.account)),
             connected: inner.connected,
             error: inner.error.clone(),
             devices: if inner.account.is_some() { inner.devices.clone() } else { Vec::new() },
-            code_required: pending && inner.account.is_none(),
+            code_required: pending.is_some() && inner.account.is_none(),
+            code_channel: if inner.account.is_none() {
+                pending.map(|channel| channel.as_str().to_string())
+            } else {
+                None
+            },
         }
     }
 }
@@ -354,80 +391,80 @@ enum LoginStep {
     CodeRequired { access_token: String },
 }
 
-async fn login_step(
-    account: &str,
-    password: &str,
-    feature_code: &str,
-    code: Option<&str>,
-) -> Result<LoginStep, String> {
-    let public_key = fetch_public_key(feature_code).await?;
-    let digest = format!("{:x}", Md5::digest(password.as_bytes()));
-    let password_field = format!("{digest},{}", now());
-    let encrypted_password = rsa_encrypt(&public_key, password_field.as_bytes())?;
-    let encrypted_account = rsa_encrypt(&public_key, account.as_bytes())?;
-    let mut fields: Vec<(&str, String)> = vec![
-        ("account", encrypted_account),
-        ("password", encrypted_password),
-        ("encrypted", "1".to_string()),
-        ("featureCode", feature_code.to_string()),
-        ("cuName", TERMINAL_NAME_B64.to_string()),
-        ("bizType", if code.is_some() { "TERMINAL_BIND".to_string() } else { String::new() }),
-        ("msgType", if code.is_some() { "4".to_string() } else { "1".to_string() }),
-    ];
-    if let Some(code) = code {
-        fields.push(("smsCode", code.to_string()));
+/// 登录失败：带上服务端错误码，方便调用方区分「验证码填错」和「表单不被接受」。
+struct LoginFailure {
+    code: Option<i64>,
+    message: String,
+}
+
+impl LoginFailure {
+    fn plain(message: impl Into<String>) -> Self {
+        LoginFailure { code: None, message: message.into() }
     }
-    let response = with_headers(
-        http().post(format!("https://{API_HOST}/v3/users/login/v4")),
-        login_headers(feature_code),
-    )
-    .form(&fields)
-    .send()
-    .await
-    .map_err(|error| format!("无法连接萤石服务器：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("萤石登录失败（HTTP {}）。", response.status().as_u16()));
+
+    /// 验证码本身填错：这类失败换表单重试没有意义。
+    fn is_wrong_code(&self) -> bool {
+        matches!(self.code, Some(1011) | Some(1012) | Some(1013) | Some(1014))
     }
-    let content: Value = response.json().await.map_err(|_| "萤石登录响应无法解析。".to_string())?;
-    let Some(code) = meta_code(&content) else {
-        return Err("萤石登录响应缺少状态码。".into());
+}
+
+/// 从登录成功的响应里取会话。v4 返回 `sessionInfo`，v5 返回 `loginSession` + `loginUser`。
+fn account_from_login(content: &Value, account: &str, feature_code: &str) -> Result<Account, String> {
+    let session = content
+        .get("sessionInfo")
+        .or_else(|| content.get("loginSession"))
+        .ok_or_else(|| "萤石登录响应缺少会话信息。".to_string())?;
+    let session_id = session
+        .get("sessionId")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "萤石登录响应缺少 sessionId。".to_string())?;
+    let refresh_session_id = session
+        .get("rfSessionId")
+        .or_else(|| session.get("refreshSessionId"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let user = content.get("loginUser");
+    let user_id = session
+        .get("userId")
+        .or_else(|| user.and_then(|user| user.get("userId")))
+        .map(|value| match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    let user_name = session
+        .get("userName")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            user.and_then(|user| user.get("username"))
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or(account)
+        .to_string();
+    Ok(Account {
+        account: user_name,
+        feature_code: feature_code.to_string(),
+        session_id: session_id.to_string(),
+        refresh_session_id,
+        user_id,
+        // 区域跳转由调用方按错误码处理，这里始终留在大陆主站。
+        api_host: API_HOST.to_string(),
+    })
+}
+
+/// 把登录响应翻译成步骤或失败。
+fn classify_login(content: &Value, account: &str, feature_code: &str) -> Result<LoginStep, LoginFailure> {
+    let Some(code) = meta_code(content) else {
+        return Err(LoginFailure::plain("萤石登录响应缺少状态码。"));
     };
     if code == 200 {
-        let session = content
-            .get("sessionInfo")
-            .ok_or_else(|| "萤石登录响应缺少会话信息。".to_string())?;
-        let session_id = session
-            .get("sessionId")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "萤石登录响应缺少 sessionId。".to_string())?;
-        let refresh_session_id = session
-            .get("rfSessionId")
-            .or_else(|| session.get("refreshSessionId"))
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_string();
-        let user_id = session
-            .get("userId")
-            .map(|value| match value {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            })
-            .unwrap_or_default();
-        let user_name = session
-            .get("userName")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.is_empty())
-            .unwrap_or(account)
-            .to_string();
-        return Ok(LoginStep::Success(Account {
-            account: user_name,
-            feature_code: feature_code.to_string(),
-            session_id: session_id.to_string(),
-            refresh_session_id,
-            user_id,
-            api_host: API_HOST.to_string(),
-        }));
+        return account_from_login(content, account, feature_code)
+            .map(LoginStep::Success)
+            .map_err(LoginFailure::plain);
     }
     if code == 6002 {
         let access_token = content
@@ -435,24 +472,120 @@ async fn login_step(
             .and_then(|value| value.as_str())
             .filter(|value| !value.is_empty())
             .map(|value| value.to_string())
-            .ok_or_else(|| "萤石账号需要安全验证，但未返回验证凭证。".to_string())?;
+            .ok_or_else(|| LoginFailure {
+                code: Some(code),
+                message: "萤石账号需要安全验证，但未返回验证凭证。".to_string(),
+            })?;
         return Ok(LoginStep::CodeRequired { access_token });
     }
-    Err(match code {
-        1226 | 1201 | 1202 => "萤石账号或密码不正确。".into(),
-        1100 | 1302 => "萤石登录区域跳转被拒绝，请稍后重试。".into(),
-        1407 => "本机时间与萤石服务器不同步，请校准系统时间后重试。".into(),
+    let message = match code {
+        1011 | 1012 => "验证码不正确，请核对后重试。".to_string(),
+        1226 | 1201 | 1202 => "萤石账号或密码不正确。".to_string(),
+        1100 | 1302 => "萤石登录区域跳转被拒绝，请稍后重试。".to_string(),
+        1407 => "本机时间与萤石服务器不同步，请校准系统时间后重试。".to_string(),
         _ => {
-            let message = meta_message(&content);
-            if message.is_empty() {
+            let detail = meta_message(content);
+            if detail.is_empty() {
                 format!("萤石登录失败（错误码 {code}）。")
             } else {
-                format!("萤石登录失败（错误码 {code}）：{message}")
+                format!("萤石登录失败（错误码 {code}）：{detail}")
             }
         }
-    })
+    };
+    Err(LoginFailure { code: Some(code), message })
 }
 
+async fn post_login(
+    path: &str,
+    feature_code: &str,
+    fields: &[(&str, String)],
+    account: &str,
+) -> Result<LoginStep, LoginFailure> {
+    let response = with_headers(
+        http().post(format!("https://{API_HOST}{path}")),
+        login_headers(feature_code),
+    )
+    .form(fields)
+    .send()
+    .await
+    .map_err(|error| LoginFailure::plain(format!("无法连接萤石服务器：{error}")))?;
+    if !response.status().is_success() {
+        return Err(LoginFailure::plain(format!(
+            "萤石登录失败（HTTP {}）。",
+            response.status().as_u16()
+        )));
+    }
+    let content: Value = response
+        .json()
+        .await
+        .map_err(|_| LoginFailure::plain("萤石登录响应无法解析。"))?;
+    classify_login(&content, account, feature_code)
+}
+
+/// 大陆 v4 登录：账号与「md5 密码 + 时间戳」都用登录公钥做 RSA 包装。
+async fn login_step(
+    account: &str,
+    password: &str,
+    feature_code: &str,
+    code: Option<&str>,
+    channel: Option<CodeChannel>,
+) -> Result<LoginStep, LoginFailure> {
+    let public_key = fetch_public_key(feature_code).await.map_err(LoginFailure::plain)?;
+    let digest = format!("{:x}", Md5::digest(password.as_bytes()));
+    let password_field = format!("{digest},{}", now());
+    let encrypted_password =
+        rsa_encrypt(&public_key, password_field.as_bytes()).map_err(LoginFailure::plain)?;
+    let encrypted_account = rsa_encrypt(&public_key, account.as_bytes()).map_err(LoginFailure::plain)?;
+    let msg_type = match (code, channel) {
+        (Some(_), Some(channel)) => channel.login_msg_type(),
+        (Some(_), None) => CodeChannel::TrustedDevice.login_msg_type(),
+        (None, _) => "1",
+    };
+    let mut fields: Vec<(&str, String)> = vec![
+        ("account", encrypted_account),
+        ("password", encrypted_password),
+        ("encrypted", "1".to_string()),
+        ("featureCode", feature_code.to_string()),
+        ("cuName", TERMINAL_NAME_B64.to_string()),
+        ("bizType", if code.is_some() { "TERMINAL_BIND".to_string() } else { String::new() }),
+        ("msgType", msg_type.to_string()),
+    ];
+    if let Some(code) = code {
+        fields.push(("smsCode", code.to_string()));
+    }
+    post_login("/v3/users/login/v4", feature_code, &fields, account).await
+}
+
+/// v5 登录：账号与 md5 密码直接走表单（萤石 PC 客户端用的就是这一套）。
+/// 只在 v4 提交验证码被服务端拒绝时作为兜底，避免用户卡在「验证码明明没错」。
+async fn login_step_v5(
+    account: &str,
+    password: &str,
+    feature_code: &str,
+    code: Option<&str>,
+    channel: Option<CodeChannel>,
+) -> Result<LoginStep, LoginFailure> {
+    let digest = format!("{:x}", Md5::digest(password.as_bytes()));
+    let msg_type = match (code, channel) {
+        (Some(_), Some(channel)) => channel.login_msg_type(),
+        (Some(_), None) => CodeChannel::Sms.login_msg_type(),
+        (None, _) => "1",
+    };
+    let mut fields: Vec<(&str, String)> = vec![
+        ("account", account.to_string()),
+        ("password", digest),
+        ("featureCode", feature_code.to_string()),
+        ("cuName", TERMINAL_NAME_B64.to_string()),
+        ("bizType", if code.is_some() { "TERMINAL_BIND".to_string() } else { String::new() }),
+        ("msgType", msg_type.to_string()),
+    ];
+    if let Some(code) = code {
+        fields.push(("smsCode", code.to_string()));
+    }
+    post_login("/v3/users/login/v5", feature_code, &fields, account).await
+}
+
+/// 受信任设备通道：把验证码推给手机上已登录的萤石 App。
 async fn send_terminal_code(feature_code: &str, access_token: &str) -> Result<(), String> {
     let response = with_headers(
         http().get(format!("https://{API_HOST}/v3/terminals/send/creditcode"))
@@ -471,6 +604,61 @@ async fn send_terminal_code(feature_code: &str, access_token: &str) -> Result<()
     } else {
         Err(format!("发送验证码失败：{}", service_message(&content)))
     }
+}
+
+/// 短信通道：终端绑定账号的验证码发到绑定手机。
+///
+/// 萤石 PC 客户端与多数第三方实现都走这条：登录返回 6002 后向
+/// `/v3/sms/nologin/checkcode` 提交 `from=<账号>` 与 `bizType=TERMINAL_BIND`。
+/// 服务端 200 即已下发短信；1141/1101 表示还要先答图形验证码。
+async fn send_sms_code(account: &str, feature_code: &str) -> Result<(), String> {
+    let response = with_headers(
+        http().post(format!("https://{API_HOST}/v3/sms/nologin/checkcode")),
+        base_headers(feature_code, None),
+    )
+    .form(&[("from", account), ("bizType", "TERMINAL_BIND")])
+    .send()
+    .await
+    .map_err(|error| format!("无法连接萤石服务器：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("发送短信验证码失败（HTTP {}）。", response.status().as_u16()));
+    }
+    let content: Value = response.json().await.map_err(|_| "发送短信验证码响应无法解析。".to_string())?;
+    match meta_code(&content) {
+        Some(200) => Ok(()),
+        Some(1141) | Some(1101) => Err(
+            "萤石要求先完成图形验证码，暂时无法自动发送短信；请先在萤石 App 或萤石客户端登录一次，再回来重试。"
+                .into(),
+        ),
+        _ => Err(format!("发送短信验证码失败：{}", service_message(&content))),
+    }
+}
+
+/// 按当前通道下发验证码；受信任设备通道被拒时自动改走短信，并把通道记下来，
+/// 后续提交验证码时用对应通道的表单类型。
+async fn dispatch_code(pending: &mut PendingLogin) -> Result<(), String> {
+    if pending.channel == CodeChannel::TrustedDevice {
+        if let Some(token) = pending.access_token.clone() {
+            match send_terminal_code(&pending.feature_code, &token).await {
+                Ok(()) => return Ok(()),
+                Err(trusted) => {
+                    return match send_sms_code(&pending.account, &pending.feature_code).await {
+                        Ok(()) => {
+                            pending.channel = CodeChannel::Sms;
+                            Ok(())
+                        }
+                        Err(sms) => Err(format!("{trusted}；改发短信也失败：{sms}")),
+                    };
+                }
+            }
+        }
+        pending.channel = CodeChannel::Sms;
+    }
+    let result = send_sms_code(&pending.account, &pending.feature_code).await;
+    if result.is_ok() {
+        pending.channel = CodeChannel::Sms;
+    }
+    result
 }
 
 enum FetchError {
@@ -728,42 +916,79 @@ pub async fn ezviz_login(
     }
     let login_account = if let Some(code) = code.as_deref() {
         let pending = state.inner.lock().await.pending.take();
-        let Some(pending) = pending.filter(|pending| pending.expires_at > now() && pending.account == account) else {
+        let Some(mut pending) = pending.filter(|pending| pending.expires_at > now() && pending.account == account) else {
             return Err("验证码已过期，请重新输入账号密码登录。".into());
         };
-        match login_step(&pending.account, &pending.password, &pending.feature_code, Some(code)).await? {
+        let step = match login_step(
+            &pending.account,
+            &pending.password,
+            &pending.feature_code,
+            Some(code),
+            Some(pending.channel),
+        )
+        .await
+        {
+            Ok(step) => step,
+            Err(failure) => {
+                // 失败时把待验证状态放回去，用户可以改验证码重试或点「重新发送验证码」，
+                // 不用重新输一遍账号密码。
+                pending.expires_at = now() + PENDING_TTL_SECONDS;
+                if failure.is_wrong_code() {
+                    state.inner.lock().await.pending = Some(pending);
+                    return Err(failure.message);
+                }
+                // 其它失败可能是这一版表单不被接受，换 PC 客户端用的 v5 表单再试一次。
+                match login_step_v5(
+                    &pending.account,
+                    &pending.password,
+                    &pending.feature_code,
+                    Some(code),
+                    Some(pending.channel),
+                )
+                .await
+                {
+                    Ok(step) => step,
+                    Err(second) => {
+                        state.inner.lock().await.pending = Some(pending);
+                        return Err(format!("{}；{}", failure.message, second.message));
+                    }
+                }
+            }
+        };
+        match step {
             LoginStep::Success(account) => account,
             LoginStep::CodeRequired { access_token } => {
+                pending.access_token = Some(access_token);
+                pending.expires_at = now() + PENDING_TTL_SECONDS;
                 let mut inner = state.inner.lock().await;
-                inner.pending = Some(PendingLogin {
-                    account: pending.account,
-                    password: pending.password,
-                    feature_code: pending.feature_code,
-                    access_token: Some(access_token),
-                    expires_at: now() + PENDING_TTL_SECONDS,
-                });
+                inner.pending = Some(pending);
                 return Err("验证码未通过，请检查后重试。".into());
             }
         }
     } else {
         let feature_code = random_hex(32);
-        match login_step(&account, &password, &feature_code, None).await? {
+        match login_step(&account, &password, &feature_code, None, None)
+            .await
+            .map_err(|failure| failure.message)?
+        {
             LoginStep::Success(account) => {
                 state.inner.lock().await.pending = None;
                 account
             }
             LoginStep::CodeRequired { access_token } => {
-                let send_result = send_terminal_code(&feature_code, &access_token).await;
-                let mut inner = state.inner.lock().await;
-                inner.pending = Some(PendingLogin {
+                let mut pending = PendingLogin {
                     account,
                     password,
                     feature_code,
                     // 保留挑战令牌：验证码没收到时用户还要能点「重新发送验证码」，
                     // 而不是被一句「验证码已发送」挡回去重新输账号密码。
                     access_token: Some(access_token),
+                    channel: CodeChannel::TrustedDevice,
                     expires_at: now() + PENDING_TTL_SECONDS,
-                });
+                };
+                let send_result = dispatch_code(&mut pending).await;
+                let mut inner = state.inner.lock().await;
+                inner.pending = Some(pending);
                 inner.error = send_result.err().map(|message| format!("{message} 请点击“重新发送验证码”重试。"));
                 drop(inner);
                 emit(&app);
@@ -809,12 +1034,8 @@ pub async fn ezviz_send_code(app: AppHandle, state: tauri::State<'_, Arc<EzvizSt
     let Some(mut pending) = pending.filter(|pending| pending.expires_at > now()) else {
         return Err("请先输入萤石账号和密码登录。".into());
     };
-    let Some(token) = pending.access_token.clone() else {
-        return Err("验证码会话已失效，请重新输入账号密码登录。".into());
-    };
-    let result = send_terminal_code(&pending.feature_code, &token).await;
-    // 令牌继续留着：服务端允许重复请求时用户可以再点一次重新发送；
-    // 若令牌已失效，下面的错误会提示重新登录。
+    // 按当前通道重发；受信任设备通道被拒时会自动改走短信。
+    let result = dispatch_code(&mut pending).await;
     pending.expires_at = now() + PENDING_TTL_SECONDS;
     {
         let mut inner = state.inner.lock().await;

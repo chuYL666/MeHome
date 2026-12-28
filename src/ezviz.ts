@@ -9,10 +9,13 @@ export interface EzvizDevice {
 export interface EzvizSnapshot {
   loggedIn: boolean; account?: string | null; connected: boolean; error?: string | null;
   devices: EzvizDevice[]; codeRequired: boolean;
+  /** 验证码通道：`trustedDevice`（萤石 App 推送）或 `sms`（短信）。 */
+  codeChannel?: 'trustedDevice' | 'sms' | null;
 }
 
 export const emptyEzvizSnapshot = (): EzvizSnapshot => ({
   loggedIn: false, account: null, connected: false, error: null, devices: [], codeRequired: false,
+  codeChannel: null,
 });
 
 function normalize(value: unknown): EzvizSnapshot {
@@ -21,6 +24,7 @@ function normalize(value: unknown): EzvizSnapshot {
   return {
     loggedIn: !!raw.loggedIn, account: raw.account ?? null, connected: !!raw.connected,
     error: raw.error ?? null, codeRequired: !!raw.codeRequired,
+    codeChannel: raw.codeChannel === 'trustedDevice' || raw.codeChannel === 'sms' ? raw.codeChannel : null,
     devices: Array.isArray(raw.devices) ? raw.devices : [],
   };
 }

@@ -1531,18 +1531,22 @@ function ezvizSection(host: EzvizHost): HTMLElement {
     section.append(element('p', 'third-party-loading', '正在读取萤石设备…'));
     return section;
   }
-  const state = snapshot ?? {loggedIn: false, account: null, connected: false, error: null, devices: [], codeRequired: false};
+  const state = snapshot ?? {loggedIn: false, account: null, connected: false, error: null, devices: [], codeRequired: false, codeChannel: null};
   const failure = host.error() ?? state.error ?? undefined;
   if (!state.loggedIn) {
+    // 账号开了终端绑定时，验证码多数走短信；只有受信任设备通道才去萤石 App 里找。
+    const bySms = state.codeChannel === 'sms';
     section.append(loginForm({
       brand: '萤石 EZVIZ', dot: 'is-ezviz', busy: host.busy(), failure,
       usernamePlaceholder: '萤石账号（手机号/邮箱）', passwordPlaceholder: '萤石密码',
       hint: state.codeRequired
-        ? '已向账号的受信任设备（手机上已登录的萤石 App）请求安全验证码，这不是普通短信；请到萤石 App 的安全验证/消息里查看后填写，验证码至少 6 位。'
+        ? (bySms
+          ? '账号开启了终端绑定，验证码已通过短信发到绑定的手机，请注意查收（短信可能延迟一两分钟）；填好后点登录。'
+          : '已向账号的受信任设备（手机上已登录的萤石 App）请求安全验证码，这不是普通短信；请到萤石 App 的安全验证/消息里查看后填写，验证码至少 6 位。')
         : '用萤石云 App 的账号和密码登录。账号只保存在本机；异地摄像头通过萤石云读取状态。',
       initiallyOpen: state.codeRequired,
       verification: state.codeRequired ? {
-        label: '验证码', placeholder: '萤石安全验证码', sendLabel: '重新发送验证码',
+        label: '验证码', placeholder: bySms ? '短信验证码' : '萤石安全验证码', sendLabel: '重新发送验证码',
         onSend: () => { void host.sendCode(); },
       } : undefined,
       onSubmit: (account, password, code) => { void host.login(account, password, code); },
