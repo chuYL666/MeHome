@@ -1,6 +1,6 @@
 <div align="center">
 
-# MiHome-win
+# MeHome
 
 **在 Windows 上管理米家设备：一屏看全屋数据，一窗看多路监控。**
 
@@ -18,7 +18,7 @@
 
 > 正式版支持 **Windows 10 / 11（x64）**，运行需要 Microsoft Edge WebView2 Runtime。
 
-![MiHome-win 首页：家庭与房间切换、设备卡片](docs/screenshots/home.webp)
+![MeHome 首页：家庭与房间切换、设备卡片](docs/screenshots/home.webp)
 
 ---
 
@@ -48,7 +48,7 @@
 
 - **独立窗口**：监控开着也能回主窗口操作设备，互不打断。
 - **支持多家庭**：把几个家的摄像头放进同一面墙，门口、院子、车库一眼扫过。
-- **不只是看**：支持的型号可以回看云端录像、双向对讲、一键截图、直接录像，文件默认存到「视频／MiHome-win」，可在设置里改路径。
+- **不只是看**：支持的型号可以回看云端录像、双向对讲、一键截图、直接录像，文件默认存到「视频／MeHome」，可在设置里改路径。
 - **断流有提示**：某一路掉线只影响那一格，其余画面照常，状态在格子上标出来。
 
 截图使用模拟设备与合成监控画面。
@@ -85,11 +85,11 @@
 
 发布页提供 Windows x64 便携版：[最新 Release](https://github.com/chuYL666/MiHome-win/releases/latest)
 
-1. 下载 `MiHome-win-*-便携版.zip`，**完整解压**到任意目录。
+1. 下载 `MeHome-*-便携版.zip`，**完整解压**到任意目录。
 2. 运行目录里的 `mijia-desktop.exe`。
 3. 用手机米家 App 扫码确认登录，再选择家庭。
 
-包内附「更新MiHome-win.cmd」，把新包路径交给它就能一键换版，账号、布局和偏好都会保留。[应用内更新](docs/APP_UPDATES.md)
+包内附「更新MeHome.cmd」，把新包路径交给它就能一键换版，账号、布局和偏好都会保留。[应用内更新](docs/APP_UPDATES.md)
 
 ## 从源码运行
 
@@ -114,4 +114,4 @@ powershell -ExecutionPolicy Bypass -File .\docs\cloud-setup\1-check-env.ps1
 
 发现问题请到 [GitHub Issues](https://github.com/chuYL666/MiHome-win/issues) 提交版本号、系统版本和脱敏后的复现步骤，**不要附账号令牌、密钥或家庭画面**。
 
-MiHome-win 是独立第三方客户端，与小米或米家无隶属关系。原创代码采用 [MIT 许可](LICENSE)。第三方素材、字体及依赖遵循各自许可，详见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。
+MeHome 是独立第三方客户端，与小米或米家无隶属关系。原创代码采用 [MIT 许可](LICENSE)。第三方素材、字体及依赖遵循各自许可，详见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。

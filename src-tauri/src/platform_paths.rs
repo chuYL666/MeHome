@@ -17,12 +17,15 @@ pub(crate) fn media_dir() -> Result<PathBuf> {
     let base = dirs::video_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
         .ok_or_else(|| AppError::new("mediaStorage", "无法取得本机视频目录。", true))?;
-    let current = base.join("MiHome-win");
-    // 旧版本把截图/录像存在「米家Desktop」目录：新目录还没建立时继续沿用旧目录，
-    // 否则用户升级后会以为历史文件全丢了。用户在新目录存过一次后就走新目录。
-    let legacy = base.join("米家Desktop");
-    if !current.is_dir() && legacy.is_dir() {
-        return Ok(legacy);
+    let current = base.join("MeHome");
+    // 旧版本把截图/录像存在「MiHome-win」和更早的「米家Desktop」目录：新目录还没建立时
+    // 继续沿用旧目录，否则用户升级后会以为历史文件全丢了。用户在新目录存过一次后就走新目录。
+    if !current.is_dir() {
+        for legacy in [base.join("MiHome-win"), base.join("米家Desktop")] {
+            if legacy.is_dir() {
+                return Ok(legacy);
+            }
+        }
     }
     Ok(current)
 }

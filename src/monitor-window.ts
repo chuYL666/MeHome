@@ -23,7 +23,7 @@ import {takeMonitorCameraFocus} from './monitor-focus';
 setupDesktopFrame();
 // The wall keeps the shared frame but names its own window in the titlebar.
 const frameTitle=document.querySelector<HTMLElement>('.desktop-title-drag>span');
-if(frameTitle)frameTitle.textContent='MiHome监控';
+if(frameTitle)frameTitle.textContent='MeHome监控';
 window.addEventListener('monitor-exit',()=>exit());
 
 /** 花名册 15 秒对一次：摄像头掉线/恢复能在十几秒内反应，不用等一分钟。 */

@@ -43,7 +43,7 @@ export class ApplicationSettingsController{
   const status=this.data!.update,card=element('section','settings-card settings-about-card');
   const busy=this.updateBusy||['checking','downloading','ready','installing'].includes(status.state);
   const logo=element('img','settings-about-logo');logo.src=appIconUrl;logo.alt='';logo.draggable=false;
-  const identity=element('div','settings-about-identity',element('h2','settings-about-name','MiHome-win'),element('p','settings-about-version',`版本 ${status.currentVersion}`));
+  const identity=element('div','settings-about-identity',element('h2','settings-about-name','MeHome'),element('p','settings-about-version',`版本 ${status.currentVersion}`));
   const check=button(status.state==='checking'?'检查中…':'检查更新','settings-action settings-about-button',()=>{void this.checkUpdate();});
   check.prepend(icon('refresh'));check.dataset.focusKey='app-update-check';check.disabled=busy||!status.supported;
   card.append(element('header','settings-about-header',element('div','settings-about-brand',logo,identity),check));
@@ -74,7 +74,7 @@ export class ApplicationSettingsController{
   const disclaimer=element('section','settings-about-disclaimer');
   disclaimer.append(
    element('h3','settings-about-disclaimer-title','免责声明'),
-   element('p','settings-about-disclaimer-text','MiHome-win 是独立第三方客户端，与小米、米家无隶属关系，也不代表其官方立场。本软件通过小米米家官方接口与你本人的账号授权读写设备数据，请仅用于你有权管理的设备。软件按「现状」提供，不对因设备误操作、云端接口变更或数据丢失造成的损失承担责任；安防、用电等关键场景请勿完全依赖本软件。'),
+   element('p','settings-about-disclaimer-text','MeHome 是独立第三方客户端，与小米、米家无隶属关系，也不代表其官方立场。本软件通过小米米家官方接口与你本人的账号授权读写设备数据，请仅用于你有权管理的设备。软件按「现状」提供，不对因设备误操作、云端接口变更或数据丢失造成的损失承担责任；安防、用电等关键场景请勿完全依赖本软件。'),
   );
   card.append(disclaimer);
   return card;

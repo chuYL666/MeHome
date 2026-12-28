@@ -66,13 +66,13 @@ function render(): void {
   const card = document.createElement('div');
   card.className = 'tray-bubble';
   card.setAttribute('role', 'menu');
-  card.setAttribute('aria-label', 'MiHome-win 菜单');
+  card.setAttribute('aria-label', 'MeHome 菜单');
 
   const head = document.createElement('div');
   head.className = 'tray-head';
   const title = document.createElement('span');
   title.className = 'tray-title';
-  title.textContent = 'MiHome-win';
+  title.textContent = 'MeHome';
   const state = document.createElement('span');
   state.className = 'tray-state';
   state.textContent = '在后台运行';

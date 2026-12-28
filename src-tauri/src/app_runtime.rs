@@ -208,7 +208,7 @@ impl Runtime {
 fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let mut builder = TrayIconBuilder::with_id("mijia-main")
-        .tooltip("MiHome-win")
+        .tooltip("MeHome")
         // 右键弹出的是自绘气泡菜单（见 tray_menu），不再挂系统原生菜单：
         // 原生菜单只有灰白列表，圆角、阴影和主题配色都带不过来。
         .show_menu_on_left_click(false)
@@ -316,7 +316,7 @@ impl PowerRequest {
     fn new() -> Option<Self> {
         unsafe {
             use windows_sys::Win32::System::{Power::*, Threading::*};
-            let mut reason = "MiHome-win 全屏监控\0".encode_utf16().collect::<Vec<_>>();
+            let mut reason = "MeHome 全屏监控\0".encode_utf16().collect::<Vec<_>>();
             let context = REASON_CONTEXT {
                 Version: 0,
                 Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

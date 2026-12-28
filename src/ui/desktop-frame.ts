@@ -32,7 +32,7 @@ export function mountDesktopFrame(native:DesktopWindow):HTMLElement {
   document.body.classList.add('desktop-framed');
   const bar=element('header','desktop-titlebar');
   const appIcon=element('img','icon');appIcon.src=appIconUrl;appIcon.alt='';appIcon.draggable=false;appIcon.dataset.iconName='desktop:app';appIcon.dataset.iconSource='project-brand';
-  const drag=element('div','desktop-title-drag',appIcon,element('span','','MiHome'));
+  const drag=element('div','desktop-title-drag',appIcon,element('span','','MeHome'));
   // 左上角家庭 pill 的插槽：首页渲染时把头像和家庭名挪进来（参考控制中心的标题栏布局）。
   const homeSlot=element('div','desktop-title-home');
   const spacer=element('div','desktop-title-drag desktop-title-spacer');

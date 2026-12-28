@@ -533,7 +533,7 @@ impl RtspConnection {
     fn send_only(&mut self, method: &str, uri: &str, headers: &[(&str, &str)], with_session: bool) -> Result<()> {
         self.cseq = self.cseq.saturating_add(1);
         let cseq = self.cseq;
-        let mut text = format!("{} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: MiHome-Win\r\n", method, uri, cseq);
+        let mut text = format!("{} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: MeHome\r\n", method, uri, cseq);
         if let Some(auth) = &self.authorization {
             text.push_str(&format!("Authorization: {}\r\n", auth));
         }

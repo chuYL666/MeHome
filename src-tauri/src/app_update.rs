@@ -15,6 +15,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 pub mod portable;
 pub mod result;
 const REPOSITORY: &str = "chuYL666/MiHome-win";
+/// 新版客户端读取的签名清单文件名。`latest.json` 继续保留旧版安装包命名，
+/// 供 1.8.3 及更早的客户端检查更新，两份清单由同一次发布同时产出。
+const MANIFEST: &str = "latest-mehome.json";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// GitHub's asset CDN can stall for minutes in mainland China while the mirror
 /// keeps serving. A source that stops sending data for this long is abandoned
@@ -22,7 +25,7 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const STALL: Duration = Duration::from_secs(10);
 /// 检查更新先走码云镜像，最多等这么久；镜像失败或版本落后时立刻回退 GitHub 直链。
 const MIRROR_FALLBACK_DELAY: Duration = Duration::from_secs(8);
-/// 码云镜像：`downloads` 分支只放小清单 latest.json；安装包放在码云发行版附件，
+/// 码云镜像：`downloads` 分支只放小清单（新版读 latest-mehome.json，旧版读 latest.json）；安装包放在码云发行版附件，
 /// 因为码云 raw 下载大文件会要求登录。清单里的包地址统一改写为发行版附件地址。
 const GITEE_REPOSITORY: &str = "CHUYONGLIN/mihome-wins";
 const GITEE_MIRROR_REF: &str = "downloads";
@@ -265,7 +268,7 @@ impl Updates {
     }
     fn package_name(&self, remote: &semver::Version) -> String {
         format!(
-            "MiHome-win-v{remote}-windows-x64-{}",
+            "MeHome-v{remote}-windows-x64-{}",
             if self.status().package_kind == "portable" {
                 "portable.zip"
             } else {
@@ -276,7 +279,7 @@ impl Updates {
     /// 码云清单优先：命中新版本直接返回；镜像确认当前是最新版时仍做一次
     /// 有超时的 GitHub 直链检查防止镜像滞后，但 GitHub 不通不再算检查失败。
     async fn gitee_discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
-        let manifest: serde_json::Value = json_get(&self.client, &gitee_url("latest.json")).await?;
+        let manifest: serde_json::Value = json_get(&self.client, &gitee_url(MANIFEST)).await?;
         let remote = semver::Version::parse(
             manifest["version"]
                 .as_str()
@@ -327,7 +330,7 @@ impl Updates {
     ) -> Result<Option<Discovery>> {
         let manifest: serde_json::Value = json_get(
             &self.client,
-            &format!("https://github.com/{REPOSITORY}/releases/latest/download/latest.json"),
+            &format!("https://github.com/{REPOSITORY}/releases/latest/download/{MANIFEST}"),
         )
         .await?;
         let remote = semver::Version::parse(
@@ -433,13 +436,13 @@ impl Updates {
         let Some(metadata) = release
             .assets
             .iter()
-            .find(|a| a.name == "latest.json" && a.size <= 1024 * 1024)
+            .find(|a| a.name == MANIFEST && a.size <= 1024 * 1024)
         else {
             return Ok(None);
         };
         let manifest_url =
             url::Url::parse(&metadata.browser_download_url).map_err(|_| issue("更新地址无效。"))?;
-        if !release_asset(&manifest_url, &tag, "latest.json") {
+        if !release_asset(&manifest_url, &tag, MANIFEST) {
             return Err(issue("更新信息来源不可信。"));
         }
         let manifest: serde_json::Value = json_get(&self.client, manifest_url.as_str()).await?;
@@ -473,6 +476,7 @@ impl Updates {
         } else {
             "setup.exe"
         };
+        let preferred = self.package_name(remote);
         for asset in &release.assets {
             if asset.name.len() > 200
                 || asset.size == 0
@@ -485,7 +489,10 @@ impl Updates {
                 continue;
             };
             if release_asset(&url, &tag, &asset.name) {
-                return Ok(url.to_string());
+                // 新命名优先；同一发布里同时保留旧命名附件，内容一致。
+                if asset.name == preferred || !release.assets.iter().any(|a| a.name == preferred) {
+                    return Ok(url.to_string());
+                }
             }
         }
         Err(issue("发现新版本，但发布中没有可下载的安装包。"))

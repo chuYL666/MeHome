@@ -16,7 +16,7 @@ const requested = path.resolve('src-tauri', 'target', target, 'release');
 const fallback = target === 'x86_64-pc-windows-msvc' ? path.resolve('src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release') : requested;
 const release = fs.existsSync(path.join(requested, 'mijia-desktop.exe')) || !fs.existsSync(path.join(fallback, 'mijia-desktop.exe')) ? requested : fallback, bundle = path.join(release, 'bundle');
 const output = path.resolve('artifacts', platform); fs.mkdirSync(output, {recursive:true});
-const prefix = `MiHome-win-v${version}-${platform}`, files = [];
+const prefix = `MeHome-v${version}-${platform}`, files = [];
 function walk(directory) { return fs.readdirSync(directory, {withFileTypes:true}).flatMap(entry => entry.isDirectory() ? walk(path.join(directory, entry.name)) : [path.join(directory, entry.name)]); }
 function one(list, description) { if(list.length !== 1) throw Error(`Expected one ${description}, found ${list.length}.`); return list[0]; }
 function copy(source, suffix) { const name=prefix+suffix; fs.copyFileSync(source, path.join(output,name)); files.push(name); return name; }
@@ -42,12 +42,21 @@ if(platform==='windows-x64') {
  if(zipHash!==createHash('sha256').update(fs.readFileSync(binary)).digest('hex')) throw Error('Portable EXE mismatch.');
  try { fs.rmSync(stage,{recursive:true}); } catch { /* 临时目录清理失败不影响产物，稍后手工清 */ }
  files.push(archive);
- for(const file of [...files]){
-  const filename=path.join(output,file);
+ const sign=(filename)=>{
   // The key comes only from the CI secret or the caller's protected key path.
   execFileSync(process.execPath,['node_modules/@tauri-apps/cli/tauri.js','signer','sign','--app-version',version,filename],{stdio:'pipe'});
   verifyUpdateSignature(filename,fs.readFileSync(filename+'.sig','utf8'),version);
-  files.push(file+'.sig');
+ };
+ for(const file of [...files]){ sign(path.join(output,file)); files.push(file+'.sig'); }
+ // 1.8.3 及更早的客户端只认 MiHome-win- 前缀的安装包文件名，并且会校验签名。
+ // 同一份二进制再按旧命名复制并单独签名一份，保证老用户能继续自动更新。
+ const legacyPrefix=`MiHome-win-v${version}-${platform}`;
+ for(const file of [...files]){
+  if(file.endsWith('.sig')) continue;
+  const legacy=legacyPrefix+file.slice(prefix.length);
+  fs.copyFileSync(path.join(output,file),path.join(output,legacy));
+  sign(path.join(output,legacy));
+  files.push(legacy,legacy+'.sig');
  }
 } else if(platform==='linux-x64') {
  machine(path.join(release,'mijia-desktop'),62,'elf');

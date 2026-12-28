@@ -25,7 +25,7 @@ pub fn hide(app: &tauri::AppHandle) {
 
 fn build(app: &tauri::AppHandle) -> Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("tray.html".into()))
-        .title("MiHome-win")
+        .title("MeHome")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .maximizable(false)

@@ -11,9 +11,10 @@ try{existing=JSON.parse(execFileSync('gh',args,{encoding:'utf8',stdio:['ignore',
 catch(error){if(!/not found|HTTP 404/i.test(String(error.stderr))) throw error;}
 if(existing&&!existing.isDraft) throw Error('This version is already public; publish a new version instead of overwriting it.');
 const directory=path.resolve('release-assets'),files=fs.readdirSync(directory).sort().map(name=>path.join(directory,name));
-const packages=[`MiHome-win-v${version}-windows-x64-setup.exe`,`MiHome-win-v${version}-windows-x64-portable.zip`];
-const expectedFiles=new Set([...packages,...packages.map(file=>file+'.sig'),'latest.json','SHA256SUMS','SHA256.json']);
-if(files.length!==expectedFiles.size||files.some(file=>!expectedFiles.has(path.basename(file)))) throw Error('Expected two signed Windows packages, updater metadata and checksum files.');
+const packages=[`MeHome-v${version}-windows-x64-setup.exe`,`MeHome-v${version}-windows-x64-portable.zip`,
+ `MiHome-win-v${version}-windows-x64-setup.exe`,`MiHome-win-v${version}-windows-x64-portable.zip`];
+const expectedFiles=new Set([...packages,...packages.map(file=>file+'.sig'),'latest.json','latest-mehome.json','SHA256SUMS','SHA256.json']);
+if(files.length!==expectedFiles.size||files.some(file=>!expectedFiles.has(path.basename(file)))) throw Error('Expected new and legacy signed Windows packages, both updater manifests and checksum files.');
 if(!existing){
  const notes=fs.readFileSync('CHANGELOG.md','utf8').split(/^## /m).find(section=>section.startsWith(version+' ')||section.startsWith(version+'\n')||section.startsWith(`[${version}]`));
  if(!notes)throw Error('Missing changelog entry for this release.');
@@ -21,7 +22,7 @@ if(!existing){
  try{
   const filename=path.join(temporary,'notes.md');
   fs.writeFileSync(filename,'## '+notes.trim().replaceAll('(docs/PLATFORMS.md)',`(https://github.com/chuYL666/MiHome-win/blob/${commit||tag}/docs/PLATFORMS.md)`)+'\n');
-  execFileSync('gh',['release','create',tag,'--verify-tag','--draft','--title',`MiHome-win ${tag}`,'--notes-file',filename,...(prerelease?['--prerelease']:[])],{stdio:'inherit'});
+  execFileSync('gh',['release','create',tag,'--verify-tag','--draft','--title',`MeHome ${tag}`,'--notes-file',filename,...(prerelease?['--prerelease']:[])],{stdio:'inherit'});
  }finally{fs.rmSync(temporary,{recursive:true,force:true});}
 }
 execFileSync('gh',['release','upload',tag,...files,'--clobber'],{stdio:'inherit'});
