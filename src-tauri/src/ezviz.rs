@@ -677,108 +677,350 @@ enum FetchError {
     Other(String),
 }
 
-async fn fetch_devices(account: &Account) -> Result<Vec<EzvizDeviceView>, FetchError> {
-    let mut devices = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut offset = 0usize;
-    for _ in 0..100 {
-        let response = with_headers(
-            http()
-                .get(format!("https://{}/v3/userdevices/v1/resources/pagelist", account.api_host))
-                .query(&[
-                    ("groupId", "-1".to_string()),
-                    ("limit", "30".to_string()),
-                    ("offset", offset.to_string()),
-                    ("filter", "CLOUD".to_string()),
-                ]),
-            base_headers(&account.feature_code, Some(&account.session_id)),
-        )
-        .send()
-        .await
-        .map_err(|error| FetchError::Other(format!("读取萤石设备失败：{error}")))?;
-        let status = response.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(FetchError::AuthExpired);
+/// 设备列表候选路径。
+///
+/// 大陆网关（api.ys7.com）的放行清单里没有 `/v3/userdevices/v1/resources/pagelist`，
+/// 请求会直接回 `{"meta":{"code":404,"message":"http allow list not found"}}`（HTTP 404）；
+/// 同一个网关放行的是 `/v3/devices/resources/pagelist`（未登录回 401，说明路由存在）。
+/// 国际网关（*.ezvizlife.com）仍在用旧路径，所以两条都试，先试新的。
+const DEVICE_LIST_PATHS: [&str; 2] = [
+    "/v3/devices/resources/pagelist",
+    "/v3/userdevices/v1/resources/pagelist",
+];
+
+/// 设备列表候选 filter：先要完整分栏（离线设备也会出现在 deviceInfos 里），
+/// 服务端判参数错误时依次退回 app 端常用组合与只取 CLOUD。
+const DEVICE_LIST_FILTERS: [&str; 3] = [
+    "CLOUD, TIME_PLAN, CONNECTION, SWITCH, STATUS, WIFI, NODISTURB, KMS, P2P, CHANNEL, VTM, DETECTOR, FEATURE, CUSTOM_TAG, UPGRADE, VIDEO_QUALITY, QOS, PRODUCTS_INFO, SIM_CARD, MULTI_UPGRADE_EXT, FEATURE_INFO",
+    "CONNECTION,STATUS,SWITCH,WIFI",
+    "CLOUD",
+];
+
+const DEVICE_LIST_LIMIT: usize = 30;
+
+struct ListRoute {
+    path: &'static str,
+    filter: &'static str,
+}
+
+enum PageOutcome {
+    Ok(Value),
+    /// 网关没有这条路由（放行清单外 / 后端 404 / 方法不允许），换下一条路径。
+    RouteUnavailable,
+    /// 服务端判参数错误，同一条路径换下一个 filter。
+    ParamRejected,
+    AuthExpired,
+    Other(String),
+}
+
+/// 记录设备列表探测结果，方便排查网关放行清单变化。不写账号、会话等敏感信息。
+fn probe_log(line: String) {
+    let Ok(dir) = crate::app_settings::directory() else {
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0);
+    let entry = format!("[{stamp}] {line}\n");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("ezviz-device-probe.log"))
+    {
+        let _ = std::io::Write::write_all(&mut file, entry.as_bytes());
+    }
+}
+
+fn short_filter(filter: &str) -> String {
+    let mut text: String = filter.chars().filter(|value| !value.is_whitespace()).collect();
+    if text.chars().count() > 48 {
+        text = text.chars().take(48).collect::<String>() + "…";
+    }
+    text
+}
+
+fn body_prefix(body: &str) -> String {
+    body.chars().take(120).collect::<String>().replace('\n', " ")
+}
+
+async fn fetch_device_page(account: &Account, path: &str, filter: &str, offset: usize) -> PageOutcome {
+    let response = match with_headers(
+        http()
+            .get(format!("https://{}{}", account.api_host, path))
+            .query(&[
+                ("groupId", "-1".to_string()),
+                ("limit", DEVICE_LIST_LIMIT.to_string()),
+                ("offset", offset.to_string()),
+                ("filter", filter.to_string()),
+            ]),
+        base_headers(&account.feature_code, Some(&account.session_id)),
+    )
+    .send()
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => return PageOutcome::Other(format!("读取萤石设备失败：{error}")),
+    };
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    let content: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let code = meta_code(&content);
+    let tag = format!(
+        "path={path} filter={} offset={offset} http={status} meta={code:?}",
+        short_filter(filter)
+    );
+    if status == 401 || status == 403 || code == Some(401) || code == Some(403) {
+        probe_log(format!("{tag} -> 登录态失效"));
+        return PageOutcome::AuthExpired;
+    }
+    if status == 404 || status == 405 || status == 501 {
+        probe_log(format!("{tag} -> 路由不可用 body={}", body_prefix(&body)));
+        return PageOutcome::RouteUnavailable;
+    }
+    if status == 400 || code == Some(400) {
+        probe_log(format!("{tag} -> 参数被拒 body={}", body_prefix(&body)));
+        return PageOutcome::ParamRejected;
+    }
+    if !(200..300).contains(&status) {
+        probe_log(format!("{tag} -> HTTP 失败 body={}", body_prefix(&body)));
+        return PageOutcome::Other(format!("读取萤石设备失败（HTTP {status}）。"));
+    }
+    if let Some(code) = code {
+        if code != 200 {
+            probe_log(format!("{tag} -> 业务失败 {}", service_message(&content)));
+            return PageOutcome::Other(format!("读取萤石设备失败：{}", service_message(&content)));
         }
-        if !status.is_success() {
-            return Err(FetchError::Other(format!("读取萤石设备失败（HTTP {}）。", status.as_u16())));
-        }
-        let content: Value = response
-            .json()
-            .await
-            .map_err(|_| FetchError::Other("萤石设备响应无法解析。".to_string()))?;
-        let code = meta_code(&content);
-        if code == Some(401) || code == Some(403) {
-            return Err(FetchError::AuthExpired);
-        }
-        if code != Some(200) {
-            return Err(FetchError::Other(format!("读取萤石设备失败：{}", service_message(&content))));
-        }
-        let rows = content
-            .get("deviceInfos")
-            .and_then(|value| value.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let row_count = rows.len();
-        for row in rows {
-            let Some(serial) = row
-                .get("deviceSerial")
-                .or_else(|| row.get("deviceId"))
-                .and_then(|value| value.as_str())
-                .filter(|value| !value.is_empty())
-            else {
-                continue;
-            };
-            if !seen.insert(serial.to_string()) {
-                continue;
+    }
+    let keys = content
+        .as_object()
+        .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+        .unwrap_or_default();
+    probe_log(format!("{tag} -> 成功 keys=[{keys}]"));
+    PageOutcome::Ok(content)
+}
+
+/// 用网关放行的 `/v3/userdevices/token` 复核登录态：区分「会话真的过期」和
+/// 「设备列表接口不认当前登录态」，避免后者把账号误清掉、逼用户重新收验证码。
+async fn session_alive(account: &Account) -> Option<bool> {
+    let response = with_headers(
+        http().get(format!("https://{}/v3/userdevices/token", account.api_host)),
+        base_headers(&account.feature_code, Some(&account.session_id)),
+    )
+    .send()
+    .await
+    .ok()?;
+    let status = response.status().as_u16();
+    let alive = if status == 401 || status == 403 {
+        Some(false)
+    } else if (200..300).contains(&status) {
+        Some(true)
+    } else {
+        None
+    };
+    probe_log(format!("session_alive http={status} alive={alive:?}"));
+    alive
+}
+
+/// 找到这条网关放行的设备列表路由，并把第一页一起带回来。
+async fn resolve_list_route(account: &Account) -> Result<(ListRoute, Value), FetchError> {
+    let mut last: Option<String> = None;
+    let mut unavailable = 0usize;
+    let mut auth_seen = false;
+    for path in DEVICE_LIST_PATHS {
+        for filter in DEVICE_LIST_FILTERS {
+            match fetch_device_page(account, path, filter, 0).await {
+                PageOutcome::Ok(content) => {
+                    probe_log(format!("选定设备列表路由 path={path} filter={}", short_filter(filter)));
+                    return Ok((ListRoute { path, filter }, content));
+                }
+                PageOutcome::AuthExpired => {
+                    auth_seen = true;
+                    // 鉴权结果与 filter 无关，这条路径换 filter 没意义。
+                    break;
+                }
+                PageOutcome::RouteUnavailable => {
+                    unavailable += 1;
+                    break;
+                }
+                PageOutcome::ParamRejected => continue,
+                PageOutcome::Other(message) => {
+                    if last.is_none() {
+                        last = Some(message);
+                    }
+                    continue;
+                }
             }
-            let category = row
-                .get("deviceCategory")
-                .or_else(|| row.get("deviceType"))
-                .and_then(|value| value.as_str())
-                .unwrap_or("")
-                .to_string();
-            let name = row
-                .get("name")
-                .or_else(|| row.get("deviceName"))
-                .and_then(|value| value.as_str())
-                .filter(|value| !value.is_empty())
-                .unwrap_or(serial)
-                .to_string();
-            let model = row
-                .get("deviceSubCategory")
-                .or_else(|| row.get("productModel"))
-                .or_else(|| row.get("model"))
-                .and_then(|value| value.as_str())
-                .unwrap_or("")
-                .to_string();
-            let firmware = row
-                .get("version")
-                .and_then(|value| value.as_str())
-                .unwrap_or("")
-                .to_string();
-            let online = match row.get("status") {
-                Some(Value::Number(number)) => number.as_i64() == Some(1),
-                Some(Value::Bool(flag)) => *flag,
-                Some(Value::String(text)) => text == "1" || text.eq_ignore_ascii_case("online"),
-                _ => false,
-            };
-            devices.push(EzvizDeviceView {
-                id: serial.to_string(),
-                name,
-                category_label: category_label(&category),
-                category,
-                model,
-                online,
-                firmware,
-            });
+        }
+    }
+    if auth_seen {
+        if session_alive(account).await == Some(false) {
+            return Err(FetchError::AuthExpired);
+        }
+        return Err(FetchError::Other(
+            "读取萤石设备失败：设备列表接口未接受当前登录态（HTTP 401），请重新登录萤石账号。".to_string(),
+        ));
+    }
+    Err(FetchError::Other(match last {
+        Some(message) => message,
+        None if unavailable > 0 => "读取萤石设备失败：萤石网关未放行设备列表接口（HTTP 404）。".to_string(),
+        None => "读取萤石设备失败。".to_string(),
+    }))
+}
+
+fn row_text<'a>(row: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(text) = row.get(*key).and_then(|value| value.as_str()) {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn flag_of(value: &Value) -> Option<bool> {
+    match value {
+        Value::Number(number) => number.as_i64().map(|raw| raw == 1),
+        Value::Bool(flag) => Some(*flag),
+        Value::String(text) => {
+            let lower = text.to_ascii_lowercase();
+            if lower == "1" || lower == "online" || lower == "true" {
+                Some(true)
+            } else if lower == "0" || lower == "offline" || lower == "false" {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn row_online(row: &Value) -> Option<bool> {
+    for key in ["status", "online", "isOnline", "netStatus", "deviceStatus"] {
+        if let Some(flag) = row.get(key).and_then(flag_of) {
+            return Some(flag);
+        }
+    }
+    None
+}
+
+/// 分栏里的在线状态：CONNECTION / STATUS 以序列号或 resourceId 为键。
+fn section_online(content: &Value, serial: &str) -> Option<bool> {
+    for section in ["CONNECTION", "STATUS", "CONNECTION_STATUS"] {
+        let Some(map) = content.get(section) else {
+            continue;
+        };
+        let entry = map.get(serial).or_else(|| {
+            map.as_object().and_then(|object| {
+                object.values().find(|value| {
+                    value.get("deviceSerial").and_then(|item| item.as_str()) == Some(serial)
+                })
+            })
+        });
+        let Some(entry) = entry else {
+            continue;
+        };
+        if let Some(flag) = row_online(entry).or_else(|| flag_of(entry)) {
+            return Some(flag);
+        }
+    }
+    None
+}
+
+fn collect_rows(content: &Value) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for key in ["deviceInfos", "resourceInfos", "devices", "list", "data"] {
+        if let Some(array) = content.get(key).and_then(|value| value.as_array()) {
+            rows.extend(array.iter().cloned());
+        }
+    }
+    rows
+}
+
+fn push_device(
+    devices: &mut Vec<EzvizDeviceView>,
+    index: &mut std::collections::HashMap<String, usize>,
+    content: &Value,
+    row: &Value,
+) {
+    let Some(serial) = row_text(row, &["deviceSerial", "deviceId", "serial", "deviceSn"]) else {
+        return;
+    };
+    let name = row_text(row, &["name", "deviceName", "resourceName", "deviceNickname", "nickname"])
+        .unwrap_or(serial)
+        .to_string();
+    let category = row_text(row, &["deviceCategory", "deviceType", "category", "type"])
+        .unwrap_or("")
+        .to_string();
+    let model = row_text(row, &["deviceSubCategory", "productModel", "model", "deviceModel"])
+        .unwrap_or("")
+        .to_string();
+    let firmware = row_text(row, &["version", "firmwareVersion", "deviceVersion", "softVersion"])
+        .unwrap_or("")
+        .to_string();
+    let online = row_online(row)
+        .or_else(|| section_online(content, serial))
+        .unwrap_or(false);
+    if let Some(&at) = index.get(serial) {
+        let existing = &mut devices[at];
+        if existing.name == existing.id {
+            existing.name = name;
+        }
+        if existing.category.is_empty() && !category.is_empty() {
+            existing.category_label = category_label(&category);
+            existing.category = category;
+        }
+        if existing.model.is_empty() {
+            existing.model = model;
+        }
+        if existing.firmware.is_empty() {
+            existing.firmware = firmware;
+        }
+        if !existing.online {
+            existing.online = online;
+        }
+        return;
+    }
+    index.insert(serial.to_string(), devices.len());
+    devices.push(EzvizDeviceView {
+        id: serial.to_string(),
+        name,
+        category_label: category_label(&category),
+        category,
+        model,
+        online,
+        firmware,
+    });
+}
+
+async fn fetch_devices(account: &Account) -> Result<Vec<EzvizDeviceView>, FetchError> {
+    let (route, first) = resolve_list_route(account).await?;
+    let mut devices: Vec<EzvizDeviceView> = Vec::new();
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut offset = 0usize;
+    let mut pending = Some(first);
+    for _ in 0..100 {
+        let content = match pending.take() {
+            Some(value) => value,
+            // 后续分页失败时保留已经读到的设备，不再整批报错。
+            None => match fetch_device_page(account, route.path, route.filter, offset).await {
+                PageOutcome::Ok(value) => value,
+                _ => break,
+            },
+        };
+        let rows = collect_rows(&content);
+        let row_count = rows.len();
+        for row in &rows {
+            push_device(&mut devices, &mut index, &content, row);
         }
         let has_next = content
             .get("page")
             .and_then(|page| page.get("hasNext"))
             .map(|value| value.as_bool().unwrap_or_else(|| value.as_i64().unwrap_or(0) != 0))
             .unwrap_or(false);
-        offset += row_count.max(1);
+        offset += DEVICE_LIST_LIMIT;
         if !has_next || row_count == 0 || offset > 1000 {
             break;
         }
@@ -1127,5 +1369,48 @@ mod tests {
         let second = rsa_encrypt(key, b"test-message").expect("encrypt");
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(&first).unwrap().len(), 128);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn device_list_prefers_mainland_route() {
+        assert_eq!(DEVICE_LIST_PATHS[0], "/v3/devices/resources/pagelist");
+        assert!(DEVICE_LIST_PATHS.contains(&"/v3/userdevices/v1/resources/pagelist"));
+        assert_eq!(DEVICE_LIST_FILTERS.len(), 3);
+    }
+
+    #[test]
+    fn short_filter_is_compact() {
+        assert_eq!(short_filter("CONNECTION, STATUS"), "CONNECTION,STATUS");
+        assert!(short_filter(DEVICE_LIST_FILTERS[0]).chars().count() <= 49);
+    }
+
+    #[test]
+    fn device_rows_merge_sections_and_keep_offline() {
+        let content = json!({
+            "meta": { "code": 200 },
+            "deviceInfos": [
+                { "deviceSerial": "FS0856100", "deviceCategory": "NVR", "name": "DS-7604N-F1/YZ", "status": 0 }
+            ],
+            "resourceInfos": [
+                { "deviceSerial": "FS0856100", "resourceId": "abc", "deviceSubCategory": "DS-7604N-F1" },
+                { "deviceSerial": "FS9999999", "deviceName": "客厅摄像头" }
+            ],
+            "CONNECTION": { "FS9999999": { "status": 1 } }
+        });
+        let mut devices = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        for row in collect_rows(&content) {
+            push_device(&mut devices, &mut index, &content, &row);
+        }
+        assert_eq!(devices.len(), 2);
+        let nvr = &devices[0];
+        assert_eq!(nvr.id, "FS0856100");
+        assert_eq!(nvr.name, "DS-7604N-F1/YZ");
+        assert_eq!(nvr.model, "DS-7604N-F1");
+        assert!(!nvr.online);
+        let camera = &devices[1];
+        assert_eq!(camera.id, "FS9999999");
+        assert_eq!(camera.name, "客厅摄像头");
+        assert!(camera.online);
     }
 }
