@@ -29,11 +29,74 @@ use windows::{
 /// position and `ready = true` while the wallpaper still paints over it — the
 /// card exists but nothing is ever visible.
 const BOTTOM_MODE: bool = true;
+/// 沿 Z 序向上寻找可用锚点时最多走多少个窗口。桌面层下方的隐藏窗口数量有限，
+/// 这个上限只是防止异常窗口链把扫描拖成长时间循环。
+const ZORDER_ANCHOR_LIMIT: usize = 64;
 /// Keeps the host window directly above the desktop window (Progman). A plain
 /// "always on bottom" call moves it BELOW Progman, where the desktop paints
 /// over it; the card then exists in the z-order but is never visible. Inserting
 /// it right above Progman keeps it on the desktop while every normal window
 /// still covers it.
+///
+/// 只拿「Progman 上方紧邻的那个窗口」当锚点会被 UIPI 拒绝：远控、安全软件常以管理员
+/// 权限运行，它们留在桌面层的隐藏窗口（输入法、工具窗口）完整性级别更高，中等完整性
+/// 的进程无法以它为参照调整 Z 序（ERROR_ACCESS_DENIED）。所以沿 Z 序向上找第一个可用
+/// 的锚点；只允许越过不会遮挡任何东西的窗口（隐藏窗口或自己的宿主），一旦遇到可见的
+/// 第三方窗口就停下，避免把卡片压到别人的窗口上面。
+unsafe fn insert_above_desktop(hwnd: HWND) -> Result<()> {
+    let progman = FindWindowW(w!("Progman"), None).map_err(error)?;
+    let mut anchor = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
+    let mut rejected: Option<String> = None;
+    for _ in 0..ZORDER_ANCHOR_LIMIT {
+        if anchor.0.is_null() {
+            break;
+        }
+        if anchor == hwnd {
+            // 已经在 Progman 正上方，无需再动。
+            return Ok(());
+        }
+        let skippable = !IsWindowVisible(anchor).as_bool() || is_own_window(anchor);
+        match SetWindowPos(
+            hwnd,
+            Some(anchor),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(failure) => {
+                let name = class(anchor);
+                crate::desktop_widgets::diag::write(format!(
+                    "desktop_anchor_rejected anchor={} class={name} visible={} err={failure}",
+                    anchor.0 as isize,
+                    !skippable
+                ));
+                rejected.get_or_insert_with(|| format!("{name}（{failure}）"));
+                if !skippable {
+                    break;
+                }
+            }
+        }
+        anchor = GetWindow(anchor, GW_HWNDPREV).unwrap_or_default();
+    }
+    Err(AppError::new(
+        "desktopWidgetHost",
+        match rejected {
+            Some(detail) => format!(
+                "桌面层被更高权限的窗口占用（{detail}），请关闭以管理员运行的远控或安全软件后重试。"
+            ),
+            None => "桌面组件宿主暂不可用。".to_string(),
+        },
+        true,
+    ))
+}
+fn is_own_window(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid != 0 && pid == std::process::id()
+}
 fn above_desktop(window: &WebviewWindow) -> Result<()> {
     unsafe {
         let hwnd = window.hwnd().map_err(error)?;
@@ -43,22 +106,12 @@ fn above_desktop(window: &WebviewWindow) -> Result<()> {
         if style != desired {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
         }
-        let progman = FindWindowW(w!("Progman"), None).map_err(error)?;
-        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
-        let after = if above.0.is_null() { HWND_TOP } else { above };
-        SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-            .map_err(error)?;
+        insert_above_desktop(hwnd)
     }
-    Ok(())
 }
+/// 宿主是否已经排在 Progman 之上（中间允许隔着隐藏的第三方窗口）。
 fn over_desktop(hwnd: HWND) -> bool {
-    unsafe {
-        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
-            return false;
-        };
-        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
-        above == hwnd
-    }
+    above_desktop_order(hwnd)
 }
 
 /// 主机窗口当前注册为"应显示在桌面上"的句柄集合。任务栏「显示桌面」会最小化
@@ -147,30 +200,29 @@ unsafe fn restore_host(hwnd: HWND, force_top: bool) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
     }
-    let after = if force_top {
-        HWND_TOP
-    } else {
-        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
-            return;
-        };
-        let above = GetWindow(progman, GW_HWNDPREV).unwrap_or_default();
-        if above == hwnd && !was_topmost {
-            return;
-        }
-        if above.0.is_null() || above == hwnd {
-            HWND_TOP
-        } else {
-            above
-        }
-    };
+    if force_top {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        return;
+    }
+    // 放回桌面层：Progman 之上、普通窗口之下。锚点不可用时（更高完整性级别的
+    // 第三方窗口）insert_above_desktop 会自己向上寻找可用锚点，这里只做尽力而为。
+    let _ = insert_above_desktop(hwnd);
     let _ = SetWindowPos(
         hwnd,
-        Some(after),
+        None,
         0,
         0,
         0,
         0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
     );
 }
 fn is_raised_host(hwnd: HWND) -> bool {

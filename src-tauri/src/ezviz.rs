@@ -192,6 +192,24 @@ fn login_headers(feature_code: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// 请求「受信任设备验证码」时使用的公共头。
+///
+/// 萤石 app 端发这个请求时除了 featureCode 还会带上客户端身份（appId / clientNo /
+/// clientType / clientVersion / customno）。只带 featureCode 时服务端仍可能返回 200，
+/// 但验证码不会真正下发，表现为「点了发送却收不到」。这里与 app 端保持一致。
+fn terminal_code_headers(feature_code: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("Accept", "application/json".to_string()),
+        ("featureCode", feature_code.to_string()),
+        ("appId", "ys7".to_string()),
+        ("clientNo", "web_site".to_string()),
+        ("clientType", "3".to_string()),
+        ("clientVersion", LOGIN_VERSION.to_string()),
+        ("customno", "1000001".to_string()),
+        ("User-Agent", "okhttp/3.12.1".to_string()),
+    ]
+}
+
 fn meta_code(value: &Value) -> Option<i64> {
     let raw = value.get("meta")?.get("code")?;
     raw.as_i64().or_else(|| raw.as_str().and_then(|s| s.parse().ok()))
@@ -436,14 +454,14 @@ async fn login_step(
 }
 
 async fn send_terminal_code(feature_code: &str, access_token: &str) -> Result<(), String> {
-    let response = http()
-        .get(format!("https://{API_HOST}/v3/terminals/send/creditcode"))
-        .query(&[("accessToken", access_token)])
-        .header("featureCode", feature_code)
-        .header("User-Agent", "okhttp/3.12.1")
-        .send()
-        .await
-        .map_err(|error| format!("无法连接萤石服务器：{error}"))?;
+    let response = with_headers(
+        http().get(format!("https://{API_HOST}/v3/terminals/send/creditcode"))
+            .query(&[("accessToken", access_token)]),
+        terminal_code_headers(feature_code),
+    )
+    .send()
+    .await
+    .map_err(|error| format!("无法连接萤石服务器：{error}"))?;
     if !response.status().is_success() {
         return Err(format!("发送验证码失败（HTTP {}）。", response.status().as_u16()));
     }
@@ -741,7 +759,9 @@ pub async fn ezviz_login(
                     account,
                     password,
                     feature_code,
-                    access_token: if send_result.is_ok() { None } else { Some(access_token) },
+                    // 保留挑战令牌：验证码没收到时用户还要能点「重新发送验证码」，
+                    // 而不是被一句「验证码已发送」挡回去重新输账号密码。
+                    access_token: Some(access_token),
                     expires_at: now() + PENDING_TTL_SECONDS,
                 });
                 inner.error = send_result.err().map(|message| format!("{message} 请点击“重新发送验证码”重试。"));
@@ -790,10 +810,11 @@ pub async fn ezviz_send_code(app: AppHandle, state: tauri::State<'_, Arc<EzvizSt
         return Err("请先输入萤石账号和密码登录。".into());
     };
     let Some(token) = pending.access_token.clone() else {
-        return Err("验证码已发送，请填写收到的验证码。".into());
+        return Err("验证码会话已失效，请重新输入账号密码登录。".into());
     };
     let result = send_terminal_code(&pending.feature_code, &token).await;
-    pending.access_token = None;
+    // 令牌继续留着：服务端允许重复请求时用户可以再点一次重新发送；
+    // 若令牌已失效，下面的错误会提示重新登录。
     pending.expires_at = now() + PENDING_TTL_SECONDS;
     {
         let mut inner = state.inner.lock().await;

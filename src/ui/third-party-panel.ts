@@ -249,6 +249,17 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
 /** 登录框默认收起，按品牌记住展开状态，避免重新渲染后又弹开占地方。 */
 const expandedLoginForms = new Set<string>();
 
+/**
+ * 登录表单草稿。面板每次状态变化（登录返回需要验证码、点「重新发送验证码」、刷新出错）
+ * 都会整段重建表单，不记住输入内容的话，用户刚填好的账号密码会被清空，必须重打一遍。
+ * 草稿只留在内存里（不落盘、不进 localStorage），登录成功后立即丢弃。
+ */
+const loginDrafts = new Map<string, {username: string; password: string; code: string}>();
+
+function clearLoginDraft(brand: string): void {
+  loginDrafts.delete(brand);
+}
+
 function loginForm(options: {
   brand: string; dot: string; hint: string; usernamePlaceholder: string; passwordPlaceholder: string;
   busy: boolean; failure?: string; initiallyOpen?: boolean;
@@ -265,6 +276,22 @@ function loginForm(options: {
     verificationInput.type = 'text'; verificationInput.inputMode = 'numeric'; verificationInput.autocomplete = 'one-time-code';
     verificationInput.placeholder = options.verification.placeholder; verificationInput.className = 'third-party-input';
   }
+  // 重建表单时恢复上一次填的内容，否则一次状态刷新（登录要求验证码、重新发送验证码、
+  // 后台刷新报错）就会把刚填好的账号密码清空。
+  const draft = loginDrafts.get(options.brand) ?? {username: '', password: '', code: ''};
+  username.value = draft.username;
+  password.value = draft.password;
+  if (verificationInput) verificationInput.value = draft.code;
+  const rememberDraft = () => {
+    loginDrafts.set(options.brand, {
+      username: username.value,
+      password: password.value,
+      code: verificationInput?.value ?? '',
+    });
+  };
+  username.addEventListener('input', rememberDraft);
+  password.addEventListener('input', rememberDraft);
+  verificationInput?.addEventListener('input', rememberDraft);
   const submit = element('button', 'button button-primary third-party-submit', options.busy ? '正在登录…' : '登录');
   submit.type = 'submit'; submit.disabled = options.busy;
   const message = element('p', 'third-party-error', options.failure ?? ''); message.hidden = !options.failure;
@@ -290,6 +317,7 @@ function loginForm(options: {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (options.busy) return;
+    rememberDraft();
     options.onSubmit(username.value.trim(), password.value, verificationInput?.value.trim());
   });
   // 初始收起；有登录错误或需要验证码时自动展开，方便直接看到提示。
@@ -344,6 +372,7 @@ function haierSection(host: ThirdPartyHost): HTMLElement {
     }));
     return section;
   }
+  clearLoginDraft('海尔智家');
   const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '实时连接已建立' : '实时连接未建立（只能查看，暂时不能控制）');
   section.append(providerToolbar(`海尔智家 · ${state.phone ?? '已登录'}`, gateway, host.busy(), () => host.refresh(), () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));
@@ -382,6 +411,7 @@ function mideaSection(host: MideaHost): HTMLElement {
     return section;
   }
   const anyOnline = state.devices.some(device => device.online);
+  clearLoginDraft('美的美居');
   const gateway = element('span', `third-party-gateway${anyOnline ? ' is-online' : ''}`, anyOnline ? '局域网直连已建立' : '通过局域网自动发现设备');
   section.append(providerToolbar(`美的美居 · ${state.username ?? '已登录'}`, gateway, host.busy(), () => host.refresh(), () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));
@@ -1091,6 +1121,7 @@ function ecovacsSection(host: EcovacsHost): HTMLElement {
     return section;
   }
   const anyOnline = state.devices.some(device => device.online);
+  clearLoginDraft('科沃斯 ECOVACS');
   const gateway = element('span', `third-party-gateway${anyOnline ? ' is-online' : ''}`, anyOnline ? '已连接科沃斯云' : '科沃斯云连接未建立');
   section.append(providerToolbar(`科沃斯 ECOVACS · ${state.account ?? '已登录'}`, gateway, host.busy(), () => { void host.refresh(); }, () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));
@@ -1507,7 +1538,7 @@ function ezvizSection(host: EzvizHost): HTMLElement {
       brand: '萤石 EZVIZ', dot: 'is-ezviz', busy: host.busy(), failure,
       usernamePlaceholder: '萤石账号（手机号/邮箱）', passwordPlaceholder: '萤石密码',
       hint: state.codeRequired
-        ? '已向账号绑定的手机或设备发送安全验证码，请填写验证码继续登录。'
+        ? '已向账号的受信任设备（手机上已登录的萤石 App）请求安全验证码，这不是普通短信；请到萤石 App 的安全验证/消息里查看后填写，验证码至少 6 位。'
         : '用萤石云 App 的账号和密码登录。账号只保存在本机；异地摄像头通过萤石云读取状态。',
       initiallyOpen: state.codeRequired,
       verification: state.codeRequired ? {
@@ -1518,6 +1549,7 @@ function ezvizSection(host: EzvizHost): HTMLElement {
     }));
     return section;
   }
+  clearLoginDraft('萤石 EZVIZ');
   const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '已连接萤石云' : '萤石云连接未建立');
   section.append(providerToolbar(`萤石 EZVIZ · ${state.account ?? '已登录'}`, gateway, host.busy(), () => host.refresh(), () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));
