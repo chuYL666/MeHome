@@ -330,3 +330,4 @@ button.dashboard-card-source-button {
 :root[data-theme="dark"] .dashboard-climate-item { color:var(--text,#e8eaec); }
 :root[data-theme="dark"] .dashboard-climate-item:hover,
 :root[data-theme="dark"] .dashboard-climate-item:focus-visible { background:var(--surface-hover,#2a3034); }
+.dashboard-sheet-hint { margin:0; padding:8px 16px 0; font-size:11px; line-height:16px; color:var(--text-secondary,#8c959c); }

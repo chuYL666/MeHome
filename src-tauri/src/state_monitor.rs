@@ -228,7 +228,7 @@ impl AppState {
         generation: u64,
         dids: Vec<String>,
     ) -> Result<String> {
-        self.create_monitor_session(home_id, generation, dids, true)
+        self.create_monitor_session(home_id, generation, dids, true, false)
             .await
     }
     /// 桌面监控卡片：只重建该卡片自己的注册表。调用方已经持有 `camera_lifecycle`，
@@ -239,7 +239,18 @@ impl AppState {
         generation: u64,
         dids: Vec<String>,
     ) -> Result<String> {
-        self.create_monitor_session(home_id, generation, dids, false)
+        self.create_monitor_session(home_id, generation, dids, false, false)
+            .await
+    }
+    /// 单摄像头独立窗口：只连这一台，不关掉监控墙或桌面卡片已有的会话；
+    /// 用户在看板里明确双击了这台摄像头，所以不受九宫格勾选（excluded）限制。
+    pub async fn create_single_monitor(
+        &self,
+        home_id: String,
+        generation: u64,
+        dids: Vec<String>,
+    ) -> Result<String> {
+        self.create_monitor_session(home_id, generation, dids, false, true)
             .await
     }
     async fn create_monitor_session(
@@ -248,6 +259,7 @@ impl AppState {
         generation: u64,
         dids: Vec<String>,
         close_viewers: bool,
+        allow_excluded: bool,
     ) -> Result<String> {
         if !crate::monitor::valid_page(&dids) {
             return Err(AppError::invalid("摄像头列表无效。"));
@@ -272,7 +284,7 @@ impl AppState {
         })
         .await
         .map_err(|_| AppError::new("localPreferences", "本地设置无法读取，请重试。", true))??;
-        if dids.iter().any(|did| excluded.contains(did)) {
+        if !allow_excluded && dids.iter().any(|did| excluded.contains(did)) {
             return Err(AppError::stale());
         }
         self.inner.lock().await.check(&home_id, generation)?;

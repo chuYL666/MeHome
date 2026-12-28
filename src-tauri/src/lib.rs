@@ -84,6 +84,8 @@ pub mod household_catalog;
 #[cfg(feature = "desktop")]
 mod monitor_host;
 #[cfg(feature = "desktop")]
+mod monitor_single;
+#[cfg(feature = "desktop")]
 mod monitor_window;
 #[cfg(feature = "desktop")]
 mod tray_menu;
@@ -1499,6 +1501,7 @@ mod desktop {
             .plugin(crate::desktop_widgets::wallpaper_plugin())
             .on_window_event(crate::app_runtime::Runtime::event)
             .manage(AppState::new().expect("初始化客户端失败"))
+            .manage(crate::monitor_single::SingleWindows::default())
             .setup(move |app| {
                 app.state::<AppState>().install_ui_events(app.handle().clone());
                 crate::app_runtime::Runtime::install(app.handle())
@@ -1619,6 +1622,14 @@ mod desktop {
                 open_monitor_window,
                 close_monitor_window,
                 monitor_window_home,
+                crate::monitor_single::open_monitor_single,
+                crate::monitor_single::monitor_single_target,
+                crate::monitor_single::monitor_single_create,
+                crate::monitor_single::monitor_single_read,
+                crate::monitor_single::monitor_single_retry,
+                crate::monitor_single::monitor_single_stop,
+                crate::monitor_single::monitor_single_command,
+                crate::monitor_single::monitor_single_screenshot,
                 camera_diagnostic_log,
                 purifier_water_usage,
                 scale_history,

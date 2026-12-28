@@ -91,6 +91,15 @@ export const api = {
   openMonitorWindow:()=>call<void>('open_monitor_window'),
   closeMonitorWindow:()=>call<void>('close_monitor_window'),
   monitorWindowHome:()=>call<string|null>('monitor_window_home'),
+  /** 单摄像头独立窗口：看板监控清单里双击某台摄像头时弹出，不打开九宫格。 */
+  openMonitorSingle:(did:string)=>call<void>('open_monitor_single',{did}),
+  monitorSingleTarget:()=>call<string|null>('monitor_single_target'),
+  monitorSingleCreate:(homeId:string,generation:number,dids:string[])=>call<string>('monitor_single_create',{homeId,generation,dids}),
+  monitorSingleRead:(homeId:string,generation:number,viewerId:string)=>call<import('./monitor').MonitorRow[]>('monitor_single_read',{homeId,generation,viewerId}),
+  monitorSingleRetry:(homeId:string,generation:number,viewerId:string,did:string)=>call<void>('monitor_single_retry',{homeId,generation,viewerId,did}),
+  monitorSingleStop:(homeId:string,generation:number,viewerId:string)=>call<void>('monitor_single_stop',{homeId,generation,viewerId}),
+  monitorSingleCommand:(target:{homeId:string;generation:number;viewerId:string;did:string;revision:number},operation:import('./monitor').MonitorOperation)=>call<import('./camera-types').CameraReply>('monitor_single_command',{target,operation}),
+  monitorSingleScreenshot:(target:{homeId:string;generation:number;viewerId:string;did:string;revision:number},png:string)=>call<import('./camera-types').SavedCameraMedia|null>('monitor_single_screenshot',{target,png}),
   cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
   scaleHistory:(context:DeviceContext,query:import('./scale-history').ScaleQuery)=>
     withDeadline(call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),25000,'称重数据读取超时，请重试。'),

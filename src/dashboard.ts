@@ -607,7 +607,7 @@ function powerField(status:HomeCardStatus|undefined){
 }
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
-export interface DashboardOptions{/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 从监控清单里点摄像头，直接打开实时画面。 */onOpenMonitor?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
+export interface DashboardOptions{/** 云端历史读取失败时四张统计卡统一用示例数据兜底并标注「示例」。 */historyUnavailable?:boolean;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 从监控清单里点摄像头，直接打开实时画面。 */onOpenMonitor?:(did:string)=>void;/** 从监控清单里双击摄像头，弹出它自己的独立窗口（不打开九宫格）；给了这个回调时单击不做任何事。 */onOpenMonitorDouble?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void;/** 每台摄像头的看家助手气泡通知开关。 */alertSwitches?:CameraAlertSwitches;onAlertSwitch?:(did:string,on:boolean)=>void;/** 气泡停留时长（7/25 秒），在监控清单头部切换。 */alertDuration?:CameraAlertDuration;onAlertDuration?:(value:CameraAlertDuration)=>void;
  /** 洗衣机/电饭锅等工作完成气泡：每台家电一个开关，默认关闭。 */applianceAlertSwitches?:ApplianceAlertSwitches;onApplianceAlertSwitch?:(did:string,on:boolean)=>void;/** 只能盯本家庭设备的完成气泡：共享设备没有可轮询的上下文，不显示铃铛。 */applianceAlertDids?:ReadonlySet<string>;
  /** 数据看板固定到桌面的状态：四张统计卡各自可固定/取消。 */widgetPins?:{supported:boolean;enabled:boolean;pinned:ReadonlySet<DashboardCard>;toggle:(card:DashboardCard)=>void}
  /** 电网卡片：账号与缓存的逐日用电；在卡片里添加/移除账号后回传新状态。 */
@@ -659,6 +659,8 @@ export function closeDeviceSheet():void{
 
 interface DeviceSheetOptions{
  onOpen?:(did:string)=>void;
+ /** 双击清单行才触发：看板「监控」清单用它弹出摄像头自己的独立窗口，单击不做任何事。 */
+ onOpenDouble?:(did:string)=>void;
  filter?:boolean;
  status?:DashboardStatusFilter;
  onStatusChange?:(show:DashboardStatusFilter)=>void;
@@ -724,8 +726,8 @@ function alertDurationBar(current:CameraAlertDuration,change:(value:CameraAlertD
  bar.append(group);
  return bar;
 }
-function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
- const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch,applianceAlertSwitches,onApplianceAlertSwitch,applianceAlertDids}=options;
+export function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
+ const {onOpen,onOpenDouble,filter=false,status,onStatusChange,states,sharedIds,onToggle,alertSwitches,onAlertSwitch,applianceAlertSwitches,onApplianceAlertSwitch,applianceAlertDids}=options;
  // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
  // 「监控」摄像头没有电源开关，只有看家助手的气泡通知开关；
  // 灯光/空调/插座这三类清单才显示电源开关。
@@ -745,6 +747,8 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  // 摄像头清单额外给一个气泡时长切换：Windows 气泡只有短(约7秒)/长(约25秒)两档，
  // 用户按「想不想多看一会儿」自己选。放在头部，和每台设备的铃铛开关同屏。
  if(showAlert&&options.onAlertDuration)panel.append(alertDurationBar(options.alertDuration??7,options.onAlertDuration));
+ // 监控清单改成双击才打开：头部给一句说明，免得以为点了没反应。
+ if(onOpenDouble)panel.append(element('p','dashboard-sheet-hint','双击摄像头可打开它的独立窗口'));
  const list=element('div','dashboard-sheet-list');
  // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
  const metaText=(device:Device,on:boolean|null):string=>{
@@ -776,12 +780,20 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   row.dataset.rank=['working','idle','offline'][rankOf(device)];
   row.append(element('span','dashboard-sheet-dot'));
   // 名字区域单独做成按钮：点名字进设备页，右边的开关只管开关，互不干扰。
-  const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
-  if(onOpen)(main as HTMLButtonElement).type='button';
+  const clickable=!!onOpen||!!onOpenDouble;
+  const main=element(clickable?'button':'div',`dashboard-sheet-main${clickable?' dashboard-sheet-main-link':''}`);
+  if(clickable)(main as HTMLButtonElement).type='button';
   main.append(
    nameLabel(device,!!sharedIds?.has(device.did)||!!state?.source),
    element('span','dashboard-sheet-meta',metaText(device,on)));
-  if(onOpen){
+  if(onOpenDouble){
+   // 监控清单：单击不做任何事，只有双击才弹出这台摄像头自己的独立窗口。
+   main.title=`双击打开 ${device.name||device.model} 的独立窗口`;
+   main.addEventListener('dblclick',()=>{
+    closeDeviceSheet();
+    onOpenDouble(device.did);
+   });
+  }else if(onOpen){
    main.title=`打开 ${device.name||device.model}`;
    main.addEventListener('click',()=>{
     closeDeviceSheet();
@@ -1006,7 +1018,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.dataset.focusKey=`dashboard-chip-${label}`;
    node.setAttribute('aria-label',`${label} ${value}${extra}`);
    node.addEventListener('click',()=>{
-    deviceSheet(heading,devices,{onOpen:alert?(options.onOpenMonitor??options.onOpenDevice):options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined,applianceAlertSwitches:options.applianceAlertSwitches,onApplianceAlertSwitch:options.onApplianceAlertSwitch,applianceAlertDids:options.applianceAlertDids});
+    deviceSheet(heading,devices,{onOpen:alert&&options.onOpenMonitorDouble?undefined:(alert?(options.onOpenMonitor??options.onOpenDevice):options.onOpenDevice),onOpenDouble:alert?options.onOpenMonitorDouble:undefined,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle,alertSwitches:alert?options.alertSwitches:undefined,onAlertSwitch:alert?options.onAlertSwitch:undefined,alertDuration:alert?options.alertDuration:undefined,onAlertDuration:alert?options.onAlertDuration:undefined,applianceAlertSwitches:options.applianceAlertSwitches,onApplianceAlertSwitch:options.onApplianceAlertSwitch,applianceAlertDids:options.applianceAlertDids});
    });
   }
   return node;
