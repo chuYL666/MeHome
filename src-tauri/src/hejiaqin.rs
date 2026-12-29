@@ -72,6 +72,10 @@ struct Account {
     /// 2 = loginByHJQToken 视频域令牌；旧版缓存的 getSingleToken 令牌会被强制刷新。
     #[serde(default)]
     token_kind: u32,
+    /// 视频云侧的用户标识（loginByHJQToken 返回的 worthCloudUserId）。
+    /// 共享/家庭维度的设备列表可能认这个 ID 而不是手机号，探测时要用。
+    #[serde(default)]
+    worth_cloud_user_id: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -538,7 +542,7 @@ async fn exchange_video_token(
     phone: &str,
     session: &str,
     pass_id: &str,
-) -> Result<(String, i64), String> {
+) -> Result<(String, i64, String), String> {
     // 视频云只认可 loginByHJQToken 签发的一级令牌；getSingleToken 返回的是另一类
     // 账号令牌，用它请求 queryList 会得到 USER_TOKEN_AUTH_ERROR。
     let path = "/user/login/loginByHJQToken";
@@ -591,7 +595,7 @@ async fn exchange_video_token(
                 })
                 .filter(|seconds| *seconds > now())
                 .unwrap_or_else(|| now() + 6 * 3600);
-            return Ok((token.to_string(), expires_at));
+            return Ok((token.to_string(), expires_at, worth_cloud_user_id(&payload)));
         }
     }
     let message = response_text(&payload);
@@ -615,11 +619,14 @@ async fn ensure_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Strin
         || account.token_kind != TOKEN_KIND
         || account.token_expires_at <= now() + TOKEN_REFRESH_MARGIN
     {
-        let (token, expires_at) =
+        let (token, expires_at, worth) =
             exchange_video_token(&account.phone, &account.jsessionid, &account.pass_id).await?;
         account.token = token;
         account.token_expires_at = expires_at;
         account.token_kind = TOKEN_KIND;
+        if !worth.is_empty() {
+            account.worth_cloud_user_id = worth;
+        }
         {
             let mut inner = state.inner.lock().await;
             if inner
@@ -644,11 +651,14 @@ async fn refresh_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Stri
         .account
         .clone()
         .ok_or_else(|| "请先登录和家亲账号。".to_string())?;
-    let (token, expires_at) =
+    let (token, expires_at, worth) =
         exchange_video_token(&account.phone, &account.jsessionid, &account.pass_id).await?;
     account.token = token;
     account.token_expires_at = expires_at;
     account.token_kind = TOKEN_KIND;
+    if !worth.is_empty() {
+        account.worth_cloud_user_id = worth;
+    }
     {
         let mut inner = state.inner.lock().await;
         if inner
@@ -867,6 +877,124 @@ async fn query_devices(phone: &str, token: &str) -> Result<Value, String> {
     Ok(payload)
 }
 
+/// 从 loginByHJQToken 的响应里取视频云侧用户 ID（可能是字符串或数字）。
+fn worth_cloud_user_id(payload: &Value) -> String {
+    payload
+        .pointer("/data/worthCloudUserId")
+        .map(|value| match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .filter(|text| !text.is_empty() && text != "null")
+        .unwrap_or_default()
+}
+
+/// 每个手机号只探一次，避免用户每次刷新都重复请求；换账号登录会重新探。
+static SHARED_PROBED_PHONES: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+
+async fn shared_probe_should_run(phone: &str) -> bool {
+    let seen = SHARED_PROBED_PHONES.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let mut guard = seen.lock().await;
+    guard.insert(phone.to_string())
+}
+
+/// 共享设备探测：自有列表为空时，试几个「共享 / 家庭维度」的入口，把结果写进诊断日志。
+///
+/// 手机和家亲里能看到的共享设备（别人分享给的摄像头）不在 `queryList` 里，
+/// 猜测它走共享列表或换用户维度。这里每个候选只记一行 http/code/total/dataLen，
+/// 拿到结果就能确定真正的入口，不需要在日志里堆长响应体。
+async fn probe_shared_lists(account: &Account) {
+    if !shared_probe_should_run(&account.phone).await {
+        return;
+    }
+    let masked = mask_mobile(&account.phone);
+    let mut candidates: Vec<(&'static str, &'static str, Vec<(&'static str, String)>)> = vec![
+        (
+            "queryShareList",
+            "/camera/core/api/bind/queryShareList",
+            vec![
+                ("number", "100".into()),
+                ("page", "1".into()),
+                ("user_id", account.phone.clone()),
+            ],
+        ),
+        (
+            "queryList+shareFlag=1",
+            "/camera/core/api/bind/queryList",
+            vec![
+                ("number", "100".into()),
+                ("page", "1".into()),
+                ("user_id", account.phone.clone()),
+                ("shareFlag", "1".into()),
+            ],
+        ),
+        (
+            "queryList+share=1",
+            "/camera/core/api/bind/queryList",
+            vec![
+                ("number", "100".into()),
+                ("page", "1".into()),
+                ("user_id", account.phone.clone()),
+                ("share", "1".into()),
+            ],
+        ),
+    ];
+    if !account.worth_cloud_user_id.is_empty() {
+        candidates.push((
+            "queryList+worthCloudUserId",
+            "/camera/core/api/bind/queryList",
+            vec![
+                ("number", "100".into()),
+                ("page", "1".into()),
+                ("user_id", account.worth_cloud_user_id.clone()),
+            ],
+        ));
+    }
+    for (label, path, params) in candidates {
+        let signed = assemble_sign(&params, path);
+        let response = with_default_headers(
+            http().get(format!("{VIDEO_BASE}{path}")),
+            &account.phone,
+            &account.token,
+        )
+        .query(&signed)
+        .send()
+        .await;
+        match response {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let body = response.text().await.unwrap_or_default();
+                let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let data_len = payload
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .map(|list| list.len());
+                let total = payload
+                    .get("totalCount")
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "无".into());
+                let msg = payload
+                    .get("msg")
+                    .or_else(|| payload.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let item_keys = payload
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .and_then(|list| list.first())
+                    .and_then(Value::as_object)
+                    .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+                    .unwrap_or_default();
+                probe_log(format!(
+                    "shareProbe {label} user={masked} http={status} code={} msg={msg} totalCount={total} dataLen={data_len:?} item=[{item_keys}]",
+                    api_code_text(&payload)
+                ));
+            }
+            Err(error) => probe_log(format!("shareProbe {label} user={masked} 请求失败：{error}")),
+        }
+    }
+}
+
 async fn fetch_devices(state: &Arc<HejiaqinState>) -> Result<Vec<StoredDevice>, String> {
     let mut account = ensure_video_token(state).await?;
     let mut payload = query_devices(&account.phone, &account.token).await?;
@@ -924,6 +1052,10 @@ async fn fetch_devices(state: &Arc<HejiaqinState>) -> Result<Vec<StoredDevice>, 
             jwtoken,
         });
     }
+    if devices.is_empty() {
+        // 自有设备为空且账号里有会话时，顺手探一次共享设备入口，结果写进诊断日志。
+        probe_shared_lists(&account).await;
+    }
     Ok(devices)
 }
 
@@ -976,6 +1108,7 @@ async fn finish_login(
         token: String::new(),
         token_expires_at: 0,
         token_kind: 0,
+        worth_cloud_user_id: String::new(),
     };
     save_account(&account);
     {
