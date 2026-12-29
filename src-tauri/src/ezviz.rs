@@ -679,12 +679,18 @@ enum FetchError {
 
 /// 设备列表候选路径。
 ///
-/// 大陆网关（api.ys7.com）的放行清单里没有 `/v3/userdevices/v1/resources/pagelist`，
-/// 请求会直接回 `{"meta":{"code":404,"message":"http allow list not found"}}`（HTTP 404）；
-/// 同一个网关放行的是 `/v3/devices/resources/pagelist`（未登录回 401，说明路由存在）。
-/// 国际网关（*.ezvizlife.com）仍在用旧路径，所以两条都试，先试新的。
+/// 大陆网关（api.ys7.com）的设备列表是 `GET /v3/devices`，带上
+/// `groupId=-1&limit&offset&filter` 后返回 `deviceInfos` 以及 `cameraInfos`、
+/// `connectionInfos`、`statusInfos` 等分栏。离线设备同样在 `deviceInfos` 里
+/// （`status` 1 = 在线，2 = 离线），所以离线设备不会被接口过滤掉。
+///
+/// 另外两条曾经试过的路径都不是列表接口：
+/// - `/v3/userdevices/v1/resources/pagelist`：不在大陆网关放行清单里，恒回
+///   `{"meta":{"code":404,"message":"http allow list not found"}}`；国际网关仍在用。
+/// - `/v3/devices/resources/pagelist`：网关会把它当成「按序列号查设备」，回
+///   `{"meta":{"code":404,"message":"设备[pagelist]不存在或未添加"}}`，不是列表。
 const DEVICE_LIST_PATHS: [&str; 2] = [
-    "/v3/devices/resources/pagelist",
+    "/v3/devices",
     "/v3/userdevices/v1/resources/pagelist",
 ];
 
@@ -705,8 +711,9 @@ struct ListRoute {
 
 enum PageOutcome {
     Ok(Value),
-    /// 网关没有这条路由（放行清单外 / 后端 404 / 方法不允许），换下一条路径。
-    RouteUnavailable,
+    /// 这条路径不是设备列表接口（网关放行清单外 / 被当成设备序列号 / 后端没有这条路由），
+    /// 附带原因，换下一条路径。
+    RouteUnavailable(String),
     /// 服务端判参数错误，同一条路径换下一个 filter。
     ParamRejected,
     AuthExpired,
@@ -775,8 +782,16 @@ async fn fetch_device_page(account: &Account, path: &str, filter: &str, offset: 
         return PageOutcome::AuthExpired;
     }
     if status == 404 || status == 405 || status == 501 {
-        probe_log(format!("{tag} -> 路由不可用 body={}", body_prefix(&body)));
-        return PageOutcome::RouteUnavailable;
+        let message = meta_message(&content);
+        let reason = if message.contains("allow list") {
+            "网关放行清单里没有这条路径"
+        } else if message.contains("不存在或未添加") {
+            "网关把这条路径当成设备序列号"
+        } else {
+            "后端没有这条路由"
+        };
+        probe_log(format!("{tag} -> 路由不可用（{reason}） body={}", body_prefix(&body)));
+        return PageOutcome::RouteUnavailable(reason.to_string());
     }
     if status == 400 || code == Some(400) {
         probe_log(format!("{tag} -> 参数被拒 body={}", body_prefix(&body)));
@@ -825,7 +840,7 @@ async fn session_alive(account: &Account) -> Option<bool> {
 /// 找到这条网关放行的设备列表路由，并把第一页一起带回来。
 async fn resolve_list_route(account: &Account) -> Result<(ListRoute, Value), FetchError> {
     let mut last: Option<String> = None;
-    let mut unavailable = 0usize;
+    let mut reasons: Vec<String> = Vec::new();
     let mut auth_seen = false;
     for path in DEVICE_LIST_PATHS {
         for filter in DEVICE_LIST_FILTERS {
@@ -839,8 +854,10 @@ async fn resolve_list_route(account: &Account) -> Result<(ListRoute, Value), Fet
                     // 鉴权结果与 filter 无关，这条路径换 filter 没意义。
                     break;
                 }
-                PageOutcome::RouteUnavailable => {
-                    unavailable += 1;
+                PageOutcome::RouteUnavailable(reason) => {
+                    if !reasons.contains(&reason) {
+                        reasons.push(reason);
+                    }
                     break;
                 }
                 PageOutcome::ParamRejected => continue,
@@ -863,7 +880,10 @@ async fn resolve_list_route(account: &Account) -> Result<(ListRoute, Value), Fet
     }
     Err(FetchError::Other(match last {
         Some(message) => message,
-        None if unavailable > 0 => "读取萤石设备失败：萤石网关未放行设备列表接口（HTTP 404）。".to_string(),
+        None if !reasons.is_empty() => format!(
+            "读取萤石设备失败：萤石网关没有可用的设备列表接口（{}）。",
+            reasons.join("；")
+        ),
         None => "读取萤石设备失败。".to_string(),
     }))
 }
@@ -954,7 +974,7 @@ fn push_device(
     let category = row_text(row, &["deviceCategory", "deviceType", "category", "type"])
         .unwrap_or("")
         .to_string();
-    let model = row_text(row, &["deviceSubCategory", "productModel", "model", "deviceModel"])
+    let model = row_text(row, &["deviceSubCategory", "customType", "productModel", "model", "deviceModel"])
         .unwrap_or("")
         .to_string();
     let firmware = row_text(row, &["version", "firmwareVersion", "deviceVersion", "softVersion"])
@@ -969,7 +989,7 @@ fn push_device(
             existing.name = name;
         }
         if existing.category.is_empty() && !category.is_empty() {
-            existing.category_label = category_label(&category);
+            existing.category_label = device_kind_label(row, &category);
             existing.category = category;
         }
         if existing.model.is_empty() {
@@ -987,7 +1007,7 @@ fn push_device(
     devices.push(EzvizDeviceView {
         id: serial.to_string(),
         name,
-        category_label: category_label(&category),
+        category_label: device_kind_label(row, &category),
         category,
         model,
         online,
@@ -1028,9 +1048,31 @@ async fn fetch_devices(account: &Account) -> Result<Vec<EzvizDeviceView>, FetchE
     Ok(devices)
 }
 
+/// 设备类型标签。
+///
+/// `deviceCategory` 常常只是 `COMMON` 这类通用值，这时再看 `deviceType` /
+/// `customType`（例如硬盘录像机的 `NVR-4-D`）里有没有更具体的类型。
+fn device_kind_label(row: &Value, category: &str) -> String {
+    let primary = category_label(category);
+    if primary != "设备" {
+        return primary;
+    }
+    for key in ["deviceType", "customType", "deviceSubCategory", "productModel"] {
+        if let Some(text) = row_text(row, &[key]) {
+            let label = category_label(text);
+            if label != "设备" {
+                return label;
+            }
+        }
+    }
+    primary
+}
+
 fn category_label(category: &str) -> String {
     let lower = category.to_ascii_lowercase();
-    if lower.contains("camera") || lower.contains("doorbell") || lower.contains("ipc") {
+    if lower.contains("nvr") || lower.contains("dvr") || lower.contains("recorder") {
+        "硬盘录像机".into()
+    } else if lower.contains("camera") || lower.contains("doorbell") || lower.contains("ipc") {
         "摄像头".into()
     } else if lower.contains("socket") || lower.contains("plug") {
         "插座".into()
@@ -1337,6 +1379,7 @@ mod tests {
         assert_eq!(category_label("Socket"), "插座");
         assert_eq!(category_label("Lighting"), "灯具");
         assert_eq!(category_label("Unknown"), "设备");
+        assert_eq!(category_label("NVR-4-D"), "硬盘录像机");
     }
 
     #[test]
@@ -1373,8 +1416,10 @@ mod tests {
 
     #[test]
     fn device_list_prefers_mainland_route() {
-        assert_eq!(DEVICE_LIST_PATHS[0], "/v3/devices/resources/pagelist");
+        assert_eq!(DEVICE_LIST_PATHS[0], "/v3/devices");
         assert!(DEVICE_LIST_PATHS.contains(&"/v3/userdevices/v1/resources/pagelist"));
+        // 网关会把这条路径当成「按序列号查设备」，不是列表接口。
+        assert!(!DEVICE_LIST_PATHS.contains(&"/v3/devices/resources/pagelist"));
         assert_eq!(DEVICE_LIST_FILTERS.len(), 3);
     }
 
@@ -1389,13 +1434,13 @@ mod tests {
         let content = json!({
             "meta": { "code": 200 },
             "deviceInfos": [
-                { "deviceSerial": "FS0856100", "deviceCategory": "NVR", "name": "DS-7604N-F1/YZ", "status": 0 }
+                { "deviceSerial": "SERIAL0001", "deviceCategory": "NVR", "name": "DS-7604N-F1/YZ", "status": 0 }
             ],
             "resourceInfos": [
-                { "deviceSerial": "FS0856100", "resourceId": "abc", "deviceSubCategory": "DS-7604N-F1" },
-                { "deviceSerial": "FS9999999", "deviceName": "客厅摄像头" }
+                { "deviceSerial": "SERIAL0001", "resourceId": "abc", "deviceSubCategory": "DS-7604N-F1" },
+                { "deviceSerial": "SERIAL0002", "deviceName": "客厅摄像头" }
             ],
-            "CONNECTION": { "FS9999999": { "status": 1 } }
+            "CONNECTION": { "SERIAL0002": { "status": 1 } }
         });
         let mut devices = Vec::new();
         let mut index = std::collections::HashMap::new();
@@ -1404,13 +1449,72 @@ mod tests {
         }
         assert_eq!(devices.len(), 2);
         let nvr = &devices[0];
-        assert_eq!(nvr.id, "FS0856100");
+        assert_eq!(nvr.id, "SERIAL0001");
         assert_eq!(nvr.name, "DS-7604N-F1/YZ");
         assert_eq!(nvr.model, "DS-7604N-F1");
         assert!(!nvr.online);
         let camera = &devices[1];
-        assert_eq!(camera.id, "FS9999999");
+        assert_eq!(camera.id, "SERIAL0002");
         assert_eq!(camera.name, "客厅摄像头");
+        assert!(camera.online);
+    }
+
+    /// 大陆网关 `GET /v3/devices` 的返回结构（序列号等已替换为占位值）：
+    /// 离线设备照样在 `deviceInfos` 里，`cameraInfos` 是通道而不是独立设备。
+    #[test]
+    fn mainland_devices_payload_lists_offline_nvr() {
+        let content = json!({
+            "meta": { "code": 200, "message": "操作成功" },
+            "page": { "offset": 0, "limit": 30, "totalResults": 0, "hasNext": false },
+            "deviceInfos": [
+                {
+                    "name": "DS-7604N-F1/YZ(SERIAL0001)",
+                    "deviceSerial": "SERIAL0001",
+                    "fullSerial": "NVR-4-D0420241104CCRRSERIAL0001WVU",
+                    "deviceType": "NVR-4-D",
+                    "customType": "DS-7604N-F1/YZ",
+                    "deviceCategory": "COMMON",
+                    "category": "UNKNOWN",
+                    "version": "V4.31.100 build 240305",
+                    "status": 2,
+                    "offlineTime": "2026-06-02 00:32:48",
+                    "channelNumber": 4
+                },
+                {
+                    "name": "客厅摄像头",
+                    "deviceSerial": "SERIAL0002",
+                    "deviceType": "CS-C6N",
+                    "deviceCategory": "COMMON",
+                    "version": "V5.7.14",
+                    "status": 1
+                }
+            ],
+            "cameraInfos": [
+                { "cameraId": "cam-1", "cameraName": "视频1@DS-7604N-F1/YZ", "channelNo": 1, "deviceSerial": "SERIAL0001" },
+                { "cameraId": "cam-2", "cameraName": "视频2@DS-7604N-F1/YZ", "channelNo": 2, "deviceSerial": "SERIAL0001" },
+                { "cameraId": "cam-3", "cameraName": "视频3@DS-7604N-F1/YZ", "channelNo": 3, "deviceSerial": "SERIAL0001" },
+                { "cameraId": "cam-4", "cameraName": "视频4@DS-7604N-F1/YZ", "channelNo": 4, "deviceSerial": "SERIAL0001" }
+            ],
+            "connectionInfos": { "SERIAL0001": { "serial": "SERIAL0001", "natType": 0, "upnp": false } },
+            "statusInfos": { "SERIAL0001": { "globalStatus": 0, "diskNum": 1, "isEncrypt": 1 } }
+        });
+        let mut devices = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        for row in collect_rows(&content) {
+            push_device(&mut devices, &mut index, &content, &row);
+        }
+        // cameraInfos 是通道，不能被当成独立设备重复计数。
+        assert_eq!(devices.len(), 2);
+        let nvr = &devices[0];
+        assert_eq!(nvr.id, "SERIAL0001");
+        assert_eq!(nvr.name, "DS-7604N-F1/YZ(SERIAL0001)");
+        assert_eq!(nvr.model, "DS-7604N-F1/YZ");
+        assert_eq!(nvr.category_label, "硬盘录像机");
+        assert_eq!(nvr.firmware, "V4.31.100 build 240305");
+        assert!(!nvr.online);
+        let camera = &devices[1];
+        assert_eq!(camera.id, "SERIAL0002");
+        assert_eq!(camera.category_label, "设备");
         assert!(camera.online);
     }
 }
