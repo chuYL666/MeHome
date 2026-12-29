@@ -356,7 +356,7 @@ function providerToolbar(account: string, status: HTMLElement, busy: boolean, on
 }
 
 function haierSection(host: ThirdPartyHost): HTMLElement {
-  const section = element('section', 'third-party-provider');
+  const section = element('section', 'third-party-provider brand-haier');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取海尔设备…'));
@@ -395,7 +395,7 @@ function haierSection(host: ThirdPartyHost): HTMLElement {
 }
 
 function mideaSection(host: MideaHost): HTMLElement {
-  const section = element('section', 'third-party-provider');
+  const section = element('section', 'third-party-provider brand-midea');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取美的美居设备…'));
@@ -438,7 +438,7 @@ function mideaSection(host: MideaHost): HTMLElement {
 let lanCameraFormOpen = false;
 
 function lanCameraSection(host: LanCameraHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-lan');
+  const section = element('section', 'third-party-provider third-party-lan brand-lan-camera');
   const snapshot = host.snapshot();
   const state = snapshot ?? {cameras: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -549,7 +549,7 @@ let daikinFormOpen = false;
 const daikinModes = ['cool', 'heat', 'auto', 'dry', 'fan'];
 
 function daikinSection(host: DaikinHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-daikin');
+  const section = element('section', 'third-party-provider third-party-daikin brand-daikin');
   const snapshot = host.snapshot();
   const state = snapshot ?? {devices: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -672,7 +672,7 @@ let greeFormOpen = false;
 const greeModes = ['cool', 'heat', 'auto', 'dry', 'fan'];
 
 function greeSection(host: GreeHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-gree');
+  const section = element('section', 'third-party-provider third-party-gree brand-gree');
   const snapshot = host.snapshot();
   const state = snapshot ?? {devices: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -795,7 +795,7 @@ const tclAcModes = ['cool', 'heat', 'auto', 'dry', 'fan'];
 
 /** TCL 空调（局域网 UDP 10075 · 传统 XML 协议）。 */
 function tclAcSection(host: TclAcHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-tcl-ac');
+  const section = element('section', 'third-party-provider third-party-tcl-ac brand-tcl-ac');
   const snapshot = host.snapshot();
   const state = snapshot ?? {devices: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -917,7 +917,7 @@ let narwalFormOpen = false;
 
 /** 云鲸扫地机器人（局域网 WebSocket 9002 · 本地协议）。 */
 function narwalSection(host: NarwalHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-narwal');
+  const section = element('section', 'third-party-provider third-party-narwal brand-narwal');
   const snapshot = host.snapshot();
   const state = snapshot ?? {devices: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -1015,7 +1015,7 @@ let panasonicTvFormOpen = false;
 
 /** 松下电视（VIERA · 局域网 55000 SOAP 控制）。 */
 function panasonicTvSection(host: PanasonicTvHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-panasonic-tv');
+  const section = element('section', 'third-party-provider third-party-panasonic-tv brand-panasonic-tv');
   const snapshot = host.snapshot();
   const state = snapshot ?? {devices: [], error: null};
   const failure = host.error() ?? state.error ?? undefined;
@@ -1112,7 +1112,7 @@ function panasonicTvSection(host: PanasonicTvHost): HTMLElement {
 }
 
 function ecovacsSection(host: EcovacsHost): HTMLElement {
-  const section = element('section', 'third-party-provider');
+  const section = element('section', 'third-party-provider brand-ecovacs');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取科沃斯设备…'));
@@ -1260,7 +1260,7 @@ function xiaoyiLoginForm(host: XiaoyiHost, state: XiaoyiSnapshot, failure?: stri
 }
 
 function xiaoyiSection(host: XiaoyiHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-xiaoyi');
+  const section = element('section', 'third-party-provider third-party-xiaoyi brand-xiaoyi');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取小翼管家设备…'));
@@ -1458,7 +1458,7 @@ function hejiaqinLoginForm(host: HejiaqinHost, state: HejiaqinSnapshot, failure?
 }
 
 function hejiaqinSection(host: HejiaqinHost): HTMLElement {
-  const section = element('section', 'third-party-provider third-party-hejiaqin');
+  const section = element('section', 'third-party-provider third-party-hejiaqin brand-hejiaqin');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取和家亲设备…'));
@@ -1545,7 +1545,7 @@ export function hejiaqinDevicePage(host: HejiaqinHost, deviceId: string): HTMLEl
 }
 
 function ezvizSection(host: EzvizHost): HTMLElement {
-  const section = element('section', 'third-party-provider');
+  const section = element('section', 'third-party-provider brand-ezviz');
   const snapshot = host.snapshot();
   if (!snapshot && host.loading()) {
     section.append(element('p', 'third-party-loading', '正在读取萤石设备…'));

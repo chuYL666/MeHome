@@ -2,10 +2,10 @@
 .third-party-heading h2 { margin:0; font-size:20px; font-weight:600; }
 .third-party-heading p { margin:6px 0 0; font-size:12.5px; color:var(--text-secondary,#777); }
 .third-party-loading, .third-party-empty { margin:8px 0; font-size:13px; color:var(--text-secondary,#777); }
-.third-party-relogin { margin:2px 0 8px; padding:6px 12px; border:1px solid var(--accent,#50c0df); border-radius:8px; background:transparent; color:var(--accent,#0f8bb0); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
+.third-party-relogin { align-self:flex-start; margin:2px 0 8px; padding:6px 12px; border:1px solid var(--accent,#50c0df); border-radius:8px; background:transparent; color:var(--accent,#0f8bb0); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
 .third-party-relogin:hover { background:var(--surface-hover,#f2f5f4); }
 .third-party-relogin:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:-2px; }
-.third-party-probe-copy { margin:-2px 0 8px; padding:5px 10px; border:1px solid var(--border-subtle,#e8e8e8); border-radius:8px; background:var(--surface-card,#fff); color:var(--text-secondary,#777); font:inherit; font-size:12px; cursor:pointer; }
+.third-party-probe-copy { align-self:flex-start; margin:-2px 0 8px; padding:5px 10px; border:1px solid var(--border-subtle,#e8e8e8); border-radius:8px; background:var(--surface-card,#fff); color:var(--text-secondary,#777); font:inherit; font-size:12px; cursor:pointer; }
 .third-party-probe-copy:hover { background:var(--surface-hover,#f2f5f4); color:var(--text-primary,#222); }
 .third-party-probe-copy:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:-2px; }
 .third-party-error { margin:0; font-size:12.5px; color:var(--status-error,#d93025); }
@@ -92,7 +92,7 @@
 .third-party-number-row { display:inline-flex; align-items:center; gap:6px; }
 .third-party-select:disabled, .third-party-number:disabled { opacity:.55; }
 /* 第三方智能：多品牌分区（海尔智家 / 美的美居） */
-.third-party-provider { display:flex; flex-direction:column; gap:12px; }
+.third-party-provider { --tp-brand:#2f7cf6; display:flex; flex-direction:column; gap:12px; padding-left:12px; border-left:3px solid var(--tp-brand); }
 .third-party-provider + .third-party-provider { padding-top:18px; border-top:1px solid var(--border-subtle,#e8e8e8); }
 .third-party-brand-dot.is-midea { background:linear-gradient(135deg,#e23c3c,#ff8a5c); }
 
@@ -230,3 +230,42 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .xiaoyi-media-url-row { display:flex; gap:8px; align-items:center; margin:8px 0; }
 .xiaoyi-media-url { flex:1; min-width:0; height:34px; font-size:12px; }
 .xiaoyi-quality { height:34px; min-width:96px; }
+
+/* 第三方智能：每个品牌用自己的颜色区分（左侧色条 + 账号名 + 品牌点 + 卡片描边） */
+.third-party-provider.brand-haier { --tp-brand:#1466d8; }
+.third-party-provider.brand-midea { --tp-brand:#d92f2f; }
+.third-party-provider.brand-ezviz { --tp-brand:#e2761b; }
+.third-party-provider.brand-xiaoyi { --tp-brand:#0089ad; }
+.third-party-provider.brand-hejiaqin { --tp-brand:#5b53e0; }
+.third-party-provider.brand-lan-camera { --tp-brand:#6f7f91; }
+.third-party-provider.brand-daikin { --tp-brand:#0d8f7e; }
+.third-party-provider.brand-gree { --tp-brand:#00915f; }
+.third-party-provider.brand-tcl-ac { --tp-brand:#d81b60; }
+.third-party-provider.brand-narwal { --tp-brand:#8e44ad; }
+.third-party-provider.brand-panasonic-tv { --tp-brand:#3f5c8a; }
+.third-party-provider.brand-ecovacs { --tp-brand:#8a5a2b; }
+
+:root[data-theme="dark"] .third-party-provider.brand-haier { --tp-brand:#5a9bff; }
+:root[data-theme="dark"] .third-party-provider.brand-midea { --tp-brand:#ff6b6b; }
+:root[data-theme="dark"] .third-party-provider.brand-ezviz { --tp-brand:#ffa94d; }
+:root[data-theme="dark"] .third-party-provider.brand-xiaoyi { --tp-brand:#45c8e6; }
+:root[data-theme="dark"] .third-party-provider.brand-hejiaqin { --tp-brand:#8f8bff; }
+:root[data-theme="dark"] .third-party-provider.brand-lan-camera { --tp-brand:#9fb0c4; }
+:root[data-theme="dark"] .third-party-provider.brand-daikin { --tp-brand:#45cfb8; }
+:root[data-theme="dark"] .third-party-provider.brand-gree { --tp-brand:#34c98e; }
+:root[data-theme="dark"] .third-party-provider.brand-tcl-ac { --tp-brand:#ff5c93; }
+:root[data-theme="dark"] .third-party-provider.brand-narwal { --tp-brand:#c084fc; }
+:root[data-theme="dark"] .third-party-provider.brand-panasonic-tv { --tp-brand:#7d9ccc; }
+:root[data-theme="dark"] .third-party-provider.brand-ecovacs { --tp-brand:#d09a5f; }
+
+
+.third-party-provider .third-party-account { color:var(--tp-brand); }
+.third-party-provider .third-party-login-brand { color:var(--tp-brand); }
+.third-party-provider .third-party-brand-dot { background:var(--tp-brand); }
+.third-party-provider .third-party-card:hover { border-color:var(--tp-brand); }
+.third-party-provider .third-party-login-fold { border-color:color-mix(in srgb, var(--tp-brand) 32%, var(--border-subtle,#e8e8e8)); }
+.third-party-provider .third-party-login-fold:focus-within { border-color:var(--tp-brand); }
+/* 局域网分区里的「添加萤石 / 海康摄像头」入口仍用萤石橙，避免和分区灰撞色 */
+.third-party-provider .third-party-brand-dot.is-ezviz { background:#e2761b; }
+:root[data-theme="dark"] .third-party-provider .third-party-brand-dot.is-ezviz { background:#ffa94d; }
+
