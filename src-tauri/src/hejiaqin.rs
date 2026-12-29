@@ -30,6 +30,9 @@ const CHANGE_EVENT: &str = "hejiaqin-changed";
 const APP_DEVICE_ID: &str = "79788eecbd846e5a";
 const APP_XUP_ID: &str = "108182035485168708894";
 const TOKEN_REFRESH_MARGIN: i64 = 600;
+/// 会话被服务端作废、必须人工重新登录时的统一提示。
+pub const RELOGIN_HINT: &str = "和家亲登录已失效，请重新登录。";
+
 const TOKEN_KIND: u32 = 2;
 pub const WALL_HOME_ID: &str = "hejiaqin-home";
 pub const WALL_DID_PREFIX: &str = "hejiaqin:";
@@ -868,15 +871,22 @@ async fn fetch_devices(state: &Arc<HejiaqinState>) -> Result<Vec<StoredDevice>, 
     let mut account = ensure_video_token(state).await?;
     let mut payload = query_devices(&account.phone, &account.token).await?;
     if token_expired_code(&payload) {
-        account = refresh_video_token(state).await?;
-        payload = query_devices(&account.phone, &account.token).await?;
+        match refresh_video_token(state).await {
+            Ok(next) => {
+                account = next;
+                payload = query_devices(&account.phone, &account.token).await?;
+            }
+            // 服务端判成需要人工重新登录（USER_NEED_RE_LOGIN_BY_MANUAL）时，
+            // 换令牌一定过不去，别再往上抛「认证失败」，直接引导重新登录。
+            Err(_) => return Err(RELOGIN_HINT.to_string()),
+        }
     }
     if !matches!(code_i64(&payload), Some(0)) {
         let message = response_text(&payload);
         return Err(if message.is_empty() {
             "读取和家亲设备列表失败，请稍后重试。".into()
         } else if token_expired_code(&payload) {
-            "和家亲登录已失效，请重新登录。".into()
+            RELOGIN_HINT.to_string()
         } else {
             message
         });

@@ -1474,7 +1474,15 @@ function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   section.append(providerToolbar(`和家亲 / 移动爱家 · ${state.account ?? '已登录'}`, gateway, host.busy() || state.loading, () => { void host.refresh(); }, () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
-    section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取和家亲设备…' : '和家亲账号下暂无摄像头。'));
+    const relogin = !!failure && /登录已失效|认证失败|重新登录/.test(failure);
+    // 登录态被服务端作废时，再说「暂无摄像头」会误导，改成引导重新登录。
+    if (!failure) section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取和家亲设备…' : '和家亲账号下暂无摄像头。'));
+    if (relogin) {
+      const again = element('button', 'third-party-relogin', '重新登录');
+      again.type = 'button';
+      again.addEventListener('click', () => { hejiaqinLoginOpen = true; void host.logout(); });
+      section.append(again);
+    }
     if (!host.loading() && !state.loading) section.append(thirdPartyDiagnosticsButton('hejiaqin', () => state));
     return section;
   }
