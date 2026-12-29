@@ -12,6 +12,17 @@ const PREFIX: &str = "monitor-single-";
 const SIZE: (f64, f64) = (960., 540.);
 const MINIMUM: (f64, f64) = (480., 270.);
 
+/// 独立窗口前端回传的是监控目录的 generation（账号鉴权代次），
+/// 而窗口上下文与 `inner.check` 校验的是当前家庭上下文的 generation，两者不是同一套编号。
+/// 这里统一换算成当前家庭上下文的代次，避免 `widget_home_context` / `create_single_monitor`
+/// 把合法的监控目录代次判成过期而让窗口一直停在转圈。
+async fn context_generation(app: &tauri::AppHandle) -> Result<u64> {
+    let root = app.state::<AppState>();
+    root.context_identity()
+        .await
+        .map(|(_, generation)| generation)
+}
+
 /// 一台摄像头一个窗口：标签由 did 决定，重复双击只是把已有窗口提到前面。
 fn label_for(did: &str) -> String {
     let sanitized: String = did
@@ -165,6 +176,8 @@ pub async fn monitor_single_create(
     generation: u64,
     dids: Vec<String>,
 ) -> Result<String> {
+    let _ = generation;
+    let generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &home_id, generation)
         .await?;
@@ -180,6 +193,8 @@ pub async fn monitor_single_read(
     generation: u64,
     viewer_id: String,
 ) -> Result<Vec<crate::monitor::Row>> {
+    let _ = generation;
+    let generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &home_id, generation)
         .await?;
@@ -196,6 +211,8 @@ pub async fn monitor_single_retry(
     viewer_id: String,
     did: String,
 ) -> Result<()> {
+    let _ = generation;
+    let generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &home_id, generation)
         .await?;
@@ -213,6 +230,8 @@ pub async fn monitor_single_stop(
     generation: u64,
     viewer_id: String,
 ) -> Result<()> {
+    let _ = generation;
+    let generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &home_id, generation)
         .await?;
@@ -224,9 +243,10 @@ pub async fn monitor_single_command(
     app: tauri::AppHandle,
     window: WebviewWindow,
     windows: tauri::State<'_, SingleWindows>,
-    target: crate::monitor::actions::Target,
+    mut target: crate::monitor::actions::Target,
     operation: crate::monitor::actions::Operation,
 ) -> Result<crate::camera::media_control::Reply> {
+    target.generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &target.home_id, target.generation)
         .await?;
@@ -247,9 +267,10 @@ pub async fn monitor_single_screenshot(
     app: tauri::AppHandle,
     window: WebviewWindow,
     windows: tauri::State<'_, SingleWindows>,
-    target: crate::monitor::actions::Target,
+    mut target: crate::monitor::actions::Target,
     png: String,
 ) -> Result<Option<crate::camera::saved_media::SavedMedia>> {
+    target.generation = context_generation(&app).await?;
     let state = windows
         .state(&app, window.label(), &target.home_id, target.generation)
         .await?;

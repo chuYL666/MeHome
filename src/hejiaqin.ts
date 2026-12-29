@@ -5,7 +5,7 @@ import type {Device} from './types';
 /** 第三方智能 · 移动和家亲 / 移动爱家云账号（Rust `hejiaqin.rs` 返回的结构）。 */
 export interface HejiaqinDevice {
   id: string; name: string; categoryLabel: string; model: string;
-  online: boolean; firmware: string; ptz: boolean;
+  online: boolean; firmware: string; ptz: boolean; shared?: boolean;
 }
 export interface HejiaqinSnapshot {
   loggedIn: boolean; account?: string | null; connected: boolean; loading: boolean;
@@ -26,6 +26,7 @@ function normalize(value: unknown): HejiaqinSnapshot {
     devices: Array.isArray(raw.devices) ? raw.devices.map(device => ({
       id: String(device?.id ?? ''), name: String(device?.name ?? ''), categoryLabel: String(device?.categoryLabel ?? '和家亲摄像头'),
       model: String(device?.model ?? ''), online: !!device?.online, firmware: String(device?.firmware ?? ''), ptz: !!device?.ptz,
+      shared: !!device?.shared,
     })) : [],
     smsSent: !!raw.smsSent,
   };

@@ -16,10 +16,8 @@ pub mod camera_decode;
 mod appliance_alert;
 #[cfg(feature = "desktop")]
 mod camera_alert;
-mod daikin;
 mod ecovacs;
 mod ezviz;
-mod gree;
 mod haier;
 mod lan_camera;
 mod xiaoyi;
@@ -68,9 +66,6 @@ fn third_party_probe_log(provider: String) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap_or_default()
 }
 mod midea;
-mod narwal;
-mod panasonic_tv;
-mod tcl_ac;
 pub mod capabilities;
 pub mod ceiling_fan;
 pub mod cloud;
@@ -1548,18 +1543,13 @@ mod desktop {
                 crate::app_runtime::Runtime::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::camera_alert::install(app.handle());
-                crate::daikin::install(app.handle());
                 crate::ecovacs::install(app.handle());
                 crate::ezviz::install(app.handle());
                 crate::xiaoyi::install(app.handle());
                 crate::hejiaqin::install(app.handle());
-                crate::gree::install(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
                 crate::midea::install(app.handle());
-                crate::narwal::install(app.handle());
-                crate::panasonic_tv::install(app.handle());
-                crate::tcl_ac::install(app.handle());
                 crate::desktop_widgets::Widgets::install(app.handle())
                     .map_err(|e| std::io::Error::other(e.message))?;
                 crate::app_update::Updates::install(app.handle())
@@ -1716,28 +1706,6 @@ mod desktop {
                 crate::lan_camera::lan_camera_remove,
                 crate::lan_camera::lan_camera_probe,
                 crate::lan_camera::lan_camera_discover,
-                crate::panasonic_tv::panasonic_tv_snapshot,
-                crate::panasonic_tv::panasonic_tv_refresh,
-                crate::panasonic_tv::panasonic_tv_add,
-                crate::panasonic_tv::panasonic_tv_remove,
-                crate::panasonic_tv::panasonic_tv_control,
-                crate::narwal::narwal_snapshot,
-                crate::narwal::narwal_refresh,
-                crate::narwal::narwal_add,
-                crate::narwal::narwal_remove,
-                crate::narwal::narwal_control,
-                crate::tcl_ac::tcl_ac_snapshot,
-                crate::tcl_ac::tcl_ac_refresh,
-                crate::tcl_ac::tcl_ac_discover,
-                crate::tcl_ac::tcl_ac_add,
-                crate::tcl_ac::tcl_ac_remove,
-                crate::tcl_ac::tcl_ac_control,
-                crate::daikin::daikin_snapshot,
-                crate::daikin::daikin_refresh,
-                crate::daikin::daikin_discover,
-                crate::daikin::daikin_add,
-                crate::daikin::daikin_remove,
-                crate::daikin::daikin_control,
                 crate::ecovacs::ecovacs_snapshot,
                 crate::ecovacs::ecovacs_login,
                 crate::ecovacs::ecovacs_logout,
@@ -1763,12 +1731,6 @@ mod desktop {
                 crate::hejiaqin::hejiaqin_password_login,
                 crate::hejiaqin::hejiaqin_logout,
                 crate::hejiaqin::hejiaqin_media_url,
-                crate::gree::gree_snapshot,
-                crate::gree::gree_refresh,
-                crate::gree::gree_discover,
-                crate::gree::gree_add,
-                crate::gree::gree_remove,
-                crate::gree::gree_control,
                 crate::haier::haier_snapshot,
                 crate::haier::haier_login,
                 crate::haier::haier_logout,

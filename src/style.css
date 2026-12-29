@@ -158,11 +158,14 @@ body .device-card.device-drag-ghost { position:fixed; z-index:60; margin:0; poin
 .room-tabs::-webkit-scrollbar { display: none; }
 .room-tabs { overscroll-behavior-x:contain; touch-action:pan-x; }
 .room-tabs.is-panning,.room-tabs.is-panning * { cursor:grabbing!important; user-select:none; }
-.room-tab-pill { position:absolute; z-index:0; left:0; top:0; border-radius:999px; pointer-events:none; background:linear-gradient(180deg,#363b46,#111418); box-shadow:0 5px 14px #06131a38, inset 0 1px 0 #ffffff26; will-change:transform,width; }
-.room-tab-pill.is-animating { box-shadow:0 7px 20px #06131a4d, 0 0 0 1px #ffffff1a, inset 0 1px 0 #ffffff2e; }
+.room-tab-pill { position:absolute; z-index:0; left:0; top:0; border-radius:999px; pointer-events:none; background:linear-gradient(180deg,#ffffff,#f1f5f9); box-shadow:0 5px 14px #06131a26, inset 0 1px 0 #ffffffd9; will-change:transform,width; }
+.room-tab-pill.is-animating { box-shadow:0 7px 20px #06131a40, 0 0 0 1px #ffffff73, inset 0 1px 0 #ffffff; }
 .room-tab { position: relative; z-index: 1; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 38px; margin: 0; padding: 0 11px; border:0; border-radius:19px; background:transparent; color:#ffffff65; font-size: 17px; line-height: 1; font-weight: 400; transition:color .22s ease; }
 .room-tab:hover { color:#ffffffb8; }
-.room-tab.active { color:#fff; font-weight:600; }
+.room-tab.active { color:#111820; font-weight:600; }
+:root[data-theme="dark"] .room-tab-pill { background:linear-gradient(180deg,#363b46,#111418); box-shadow:0 5px 14px #06131a38, inset 0 1px 0 #ffffff26; }
+:root[data-theme="dark"] .room-tab-pill.is-animating { box-shadow:0 7px 20px #06131a4d, 0 0 0 1px #ffffff1a, inset 0 1px 0 #ffffff2e; }
+:root[data-theme="dark"] .room-tab.active { color:#fff; }
 .room-tab.room-tab-entering > span { animation:room-tab-label-in .56s cubic-bezier(.22,.8,.3,1) both; }
 @keyframes room-tab-label-in { 0% { opacity:.4; transform:translateY(2px) scale(.94); } 55% { opacity:1; transform:translateY(-1px) scale(1.035); } 100% { opacity:1; transform:none; } }
 .room-tab.out-of-scope { opacity: 1; cursor: default; }

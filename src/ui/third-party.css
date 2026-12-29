@@ -92,8 +92,8 @@
 .third-party-number-row { display:inline-flex; align-items:center; gap:6px; }
 .third-party-select:disabled, .third-party-number:disabled { opacity:.55; }
 /* 第三方智能：多品牌分区（海尔智家 / 美的美居） */
-.third-party-provider { --tp-brand:#2f7cf6; display:flex; flex-direction:column; gap:12px; padding-left:12px; border-left:3px solid var(--tp-brand); }
-.third-party-provider + .third-party-provider { padding-top:18px; border-top:1px solid var(--border-subtle,#e8e8e8); }
+.third-party-provider { --tp-brand:#2f7cf6; display:flex; flex-direction:column; gap:12px; padding:16px 16px 16px 14px; border-radius:16px; border:1px solid color-mix(in srgb, var(--tp-brand) 30%, transparent); border-left:3px solid var(--tp-brand); background:linear-gradient(135deg, color-mix(in srgb, var(--tp-brand) 22%, var(--surface-card,#fff)), color-mix(in srgb, var(--tp-brand) 10%, var(--surface-card,#fff))); }
+.third-party-provider + .third-party-provider { margin-top:0; }
 .third-party-brand-dot.is-midea { background:linear-gradient(135deg,#e23c3c,#ff8a5c); }
 
 /* 海尔设备详情页图形化：主卡片 + 大电源键 + 温度拨盘 + 功能胶囊 + 读数网格 */
@@ -184,27 +184,17 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .third-party-lan-card { padding:0; }
 .third-party-lan-card .third-party-card-body { pointer-events:auto; }
 .third-party-lan-actions { display:flex; gap:6px; margin-top:4px; }
+.third-party-daikin-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .third-party-discovered { display:flex; flex-direction:column; gap:4px; padding:8px 12px; border-radius:11px; border:1px solid var(--border-subtle,#e8e8e8); background:var(--surface-card,#fff); }
 .third-party-discovered-row { display:flex; align-items:center; gap:10px; min-height:32px; font-size:12.5px; }
 .third-party-discovered-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .third-party-discovered-address { color:var(--text-muted,#999); font-size:11.5px; }
 
-/* 第三方智能：大金空调局域网直连 */
-.third-party-brand-dot.is-daikin { background:linear-gradient(135deg,#2f7cf6,#6fd3ff); }
-.third-party-daikin-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-.third-party-daikin-name { grid-column:1 / -1; }
-.third-party-daikin-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
-.third-party-daikin-temp { min-width:46px; text-align:center; font-size:16px; font-weight:700; color:var(--text-primary,#222); font-variant-numeric:tabular-nums; }
 .third-party-round { min-width:30px; padding:0 6px; font-size:16px; line-height:1; }
 
-/* 第三方智能：格力空调局域网直连 */
-.third-party-brand-dot.is-gree { background:linear-gradient(135deg,#00a878,#7be2b6); }
 
-.third-party-brand-dot.is-tcl { background:linear-gradient(135deg,#e2231a,#ff7a59); }
 
-.third-party-brand-dot.is-narwal { background:linear-gradient(135deg,#7b5cff,#4fb7ff); }
 
-.third-party-brand-dot.is-panasonic { background:linear-gradient(135deg,#0b5fd7,#5aa7ff); }
 .third-party-brand-dot.is-ecovacs { background:linear-gradient(135deg,#1f8f6b,#59c79a); }
 
 /* 深色模式：恢复原有深色卡片与半透明胶囊 */
@@ -231,18 +221,13 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .xiaoyi-media-url { flex:1; min-width:0; height:34px; font-size:12px; }
 .xiaoyi-quality { height:34px; min-width:96px; }
 
-/* 第三方智能：每个品牌用自己的颜色区分（左侧色条 + 账号名 + 品牌点 + 卡片描边） */
+/* 第三方智能：每个品牌用自己的颜色区分（整块底色 + 左侧色条 + 账号名 + 品牌点 + 卡片描边） */
 .third-party-provider.brand-haier { --tp-brand:#1466d8; }
 .third-party-provider.brand-midea { --tp-brand:#d92f2f; }
 .third-party-provider.brand-ezviz { --tp-brand:#e2761b; }
 .third-party-provider.brand-xiaoyi { --tp-brand:#0089ad; }
 .third-party-provider.brand-hejiaqin { --tp-brand:#5b53e0; }
 .third-party-provider.brand-lan-camera { --tp-brand:#6f7f91; }
-.third-party-provider.brand-daikin { --tp-brand:#0d8f7e; }
-.third-party-provider.brand-gree { --tp-brand:#00915f; }
-.third-party-provider.brand-tcl-ac { --tp-brand:#d81b60; }
-.third-party-provider.brand-narwal { --tp-brand:#8e44ad; }
-.third-party-provider.brand-panasonic-tv { --tp-brand:#3f5c8a; }
 .third-party-provider.brand-ecovacs { --tp-brand:#8a5a2b; }
 
 :root[data-theme="dark"] .third-party-provider.brand-haier { --tp-brand:#5a9bff; }
@@ -251,11 +236,6 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 :root[data-theme="dark"] .third-party-provider.brand-xiaoyi { --tp-brand:#45c8e6; }
 :root[data-theme="dark"] .third-party-provider.brand-hejiaqin { --tp-brand:#8f8bff; }
 :root[data-theme="dark"] .third-party-provider.brand-lan-camera { --tp-brand:#9fb0c4; }
-:root[data-theme="dark"] .third-party-provider.brand-daikin { --tp-brand:#45cfb8; }
-:root[data-theme="dark"] .third-party-provider.brand-gree { --tp-brand:#34c98e; }
-:root[data-theme="dark"] .third-party-provider.brand-tcl-ac { --tp-brand:#ff5c93; }
-:root[data-theme="dark"] .third-party-provider.brand-narwal { --tp-brand:#c084fc; }
-:root[data-theme="dark"] .third-party-provider.brand-panasonic-tv { --tp-brand:#7d9ccc; }
 :root[data-theme="dark"] .third-party-provider.brand-ecovacs { --tp-brand:#d09a5f; }
 
 

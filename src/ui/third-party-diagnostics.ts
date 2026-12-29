@@ -3,17 +3,12 @@ import {invoke} from '@tauri-apps/api/core';
 import {element} from './dom';
 
 export type ThirdPartyChannel =
-  'haier' | 'midea' | 'lan-camera' | 'daikin' | 'gree' | 'tcl-ac' | 'narwal' | 'panasonic-tv' | 'ecovacs' | 'xiaoyi' | 'hejiaqin' | 'ezviz';
+  'haier' | 'midea' | 'lan-camera' | 'ecovacs' | 'xiaoyi' | 'hejiaqin' | 'ezviz';
 
 const CHANNEL_LABELS: Record<ThirdPartyChannel, string> = {
   haier: '海尔智家',
   midea: '美的美居',
   'lan-camera': '局域网摄像头',
-  daikin: '大金空调',
-  gree: '格力空调',
-  'tcl-ac': 'TCL 空调',
-  narwal: '云鲸机器人',
-  'panasonic-tv': '松下电视',
   ecovacs: '科沃斯',
   xiaoyi: '小翼管家',
   hejiaqin: '和家亲 / 移动爱家',
