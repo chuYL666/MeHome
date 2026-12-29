@@ -595,6 +595,22 @@ async fn device_list(token: &str, legacy: bool) -> Result<Vec<Value>, String> {
         .and_then(|data| data.as_array())
         .cloned()
         .unwrap_or_default();
+    crate::third_party_log(
+        "xiaoyi",
+        &format!(
+            "deviceList legacy={legacy} code={code} msg={} count={} top=[{}] item=[{}]",
+            response_message(&root),
+            devices.len(),
+            root.as_object()
+                .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+            devices
+                .first()
+                .and_then(|item| item.as_object())
+                .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+        ),
+    );
     if devices.is_empty() && code != 0 {
         let message = response_message(&root);
         return Err(if message.is_empty() { format!("读取设备列表失败（{code}）。") } else { message });

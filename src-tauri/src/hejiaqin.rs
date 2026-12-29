@@ -1354,14 +1354,6 @@ pub async fn hejiaqin_media_url(
     fetch_live_address(&state, &device_id).await
 }
 
-/// 把诊断日志整段读出来，界面上点一下就能复制，不用翻目录找文件。
-#[tauri::command]
-pub fn hejiaqin_probe_log() -> String {
-    let Ok(dir) = crate::app_settings::directory() else {
-        return String::new();
-    };
-    std::fs::read_to_string(dir.join("hejiaqin-device-probe.log")).unwrap_or_default()
-}
 
 #[cfg(test)]
 mod tests {

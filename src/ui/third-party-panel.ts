@@ -2,7 +2,7 @@ import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, ty
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import type {EzvizSnapshot} from '../ezviz';
 import type {XiaoyiSnapshot} from '../xiaoyi';
-import {hejiaqinProbeLog, type HejiaqinSnapshot} from '../hejiaqin';
+import type {HejiaqinSnapshot} from '../hejiaqin';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {DaikinSnapshot, DiscoveredDaikin} from '../daikin';
 import type {GreeSnapshot, DiscoveredGree} from '../gree';
@@ -12,6 +12,7 @@ import type {PanasonicTvSnapshot, PanasonicTvAction} from '../panasonic-tv';
 import type {EcovacsSnapshot, EcovacsAction} from '../ecovacs';
 import {element} from './dom';
 import {icon, type IconName} from '../icons';
+import {thirdPartyDiagnosticsButton} from './third-party-diagnostics';
 import './third-party.css';
 
 interface ControlHost {
@@ -378,6 +379,7 @@ function haierSection(host: ThirdPartyHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取海尔设备…' : '海尔账号下暂无设备。'));
+    section.append(thirdPartyDiagnosticsButton('haier', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -417,6 +419,7 @@ function mideaSection(host: MideaHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取美的美居设备…' : '美的美居账号下暂无设备。'));
+    section.append(thirdPartyDiagnosticsButton('midea', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -522,6 +525,7 @@ function lanCameraSection(host: LanCameraHost): HTMLElement {
 
   if (!state.cameras.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取局域网摄像头…' : '还没有添加局域网摄像头。'));
+    section.append(thirdPartyDiagnosticsButton('lan-camera', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -621,6 +625,7 @@ function daikinSection(host: DaikinHost): HTMLElement {
 
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取大金空调…' : '还没有添加大金空调，可点击「扫描局域网大金」自动发现，或手动填写 IP。'));
+    section.append(thirdPartyDiagnosticsButton('daikin', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -743,6 +748,7 @@ function greeSection(host: GreeHost): HTMLElement {
 
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取格力空调…' : '还没有添加格力空调，可点击「扫描局域网格力」自动发现，或手动填写 IP。'));
+    section.append(thirdPartyDiagnosticsButton('gree', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -865,6 +871,7 @@ function tclAcSection(host: TclAcHost): HTMLElement {
 
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取 TCL 空调…' : '还没有添加 TCL 空调，可点击「扫描局域网 TCL」自动发现，或手动填写 IP。'));
+    section.append(thirdPartyDiagnosticsButton('tcl-ac', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -969,6 +976,7 @@ function narwalSection(host: NarwalHost): HTMLElement {
 
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取云鲸机器人…' : '还没有添加云鲸扫地机器人，可手动填写机器人 IP。'));
+    section.append(thirdPartyDiagnosticsButton('narwal', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -1066,6 +1074,7 @@ function panasonicTvSection(host: PanasonicTvHost): HTMLElement {
 
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取松下电视…' : '还没有添加松下电视，可手动填写电视 IP。'));
+    section.append(thirdPartyDiagnosticsButton('panasonic-tv', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -1127,6 +1136,7 @@ function ecovacsSection(host: EcovacsHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取科沃斯设备…' : '科沃斯账号下暂无扫地机器人。'));
+    section.append(thirdPartyDiagnosticsButton('ecovacs', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -1267,6 +1277,7 @@ function xiaoyiSection(host: XiaoyiHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取小翼管家设备…' : '小翼管家账号下暂无摄像头。'));
+    section.append(thirdPartyDiagnosticsButton('xiaoyi', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -1446,34 +1457,6 @@ function hejiaqinLoginForm(host: HejiaqinHost, state: HejiaqinSnapshot, failure?
   return fold;
 }
 
-/** 「复制诊断日志」：一键把和家亲探测日志整段复制到剪贴板，直接粘回给助手。 */
-function hejiaqinProbeButton(): HTMLElement {
-  const button = element('button', 'third-party-probe-copy', '复制诊断日志');
-  button.type = 'button';
-  const reset = () => { button.textContent = '复制诊断日志'; };
-  button.addEventListener('click', () => {
-    void (async () => {
-      const text = await hejiaqinProbeLog();
-      if (!text.trim()) { button.textContent = '还没有诊断记录，先点刷新'; window.setTimeout(reset, 2600); return; }
-      let copied = false;
-      try { await navigator.clipboard.writeText(text); copied = true; } catch { copied = false; }
-      if (!copied) {
-        const area = document.createElement('textarea');
-        area.value = text;
-        area.style.position = 'fixed';
-        area.style.opacity = '0';
-        document.body.append(area);
-        area.select();
-        try { copied = document.execCommand('copy'); } catch { copied = false; }
-        area.remove();
-      }
-      button.textContent = copied ? '已复制，直接粘给助手' : '复制失败，可到设置目录取 hejiaqin-device-probe.log';
-      window.setTimeout(reset, 3200);
-    })();
-  });
-  return button;
-}
-
 function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   const section = element('section', 'third-party-provider third-party-hejiaqin');
   const snapshot = host.snapshot();
@@ -1492,7 +1475,7 @@ function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取和家亲设备…' : '和家亲账号下暂无摄像头。'));
-    if (!host.loading() && !state.loading) section.append(hejiaqinProbeButton());
+    if (!host.loading() && !state.loading) section.append(thirdPartyDiagnosticsButton('hejiaqin', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');
@@ -1588,6 +1571,7 @@ function ezvizSection(host: EzvizHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() ? '正在读取萤石设备…' : '萤石账号下暂无设备。'));
+    section.append(thirdPartyDiagnosticsButton('ezviz', () => state));
     return section;
   }
   const grid = element('div', 'third-party-grid');

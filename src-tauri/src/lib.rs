@@ -26,6 +26,47 @@ mod xiaoyi;
 mod xiaoyi_wall;
 mod hejiaqin;
 mod hejiaqin_wall;
+
+/// 往某个第三方通道的探测日志追加一行纯文本，界面上的「复制诊断」会整段读走。
+pub fn third_party_log(channel: &str, line: &str) {
+    let Ok(dir) = crate::app_settings::directory() else {
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|span| span.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{channel}-probe.log")))
+    {
+        use std::io::Write;
+        let _ = file.write_all(format!("[{stamp}] {line}\n").as_bytes());
+    }
+}
+
+/// 读出某个第三方通道的探测日志，供界面上一键复制回传，方便后期适配。
+#[tauri::command]
+fn third_party_probe_log(provider: String) -> String {
+    let safe: String = provider
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if safe.is_empty() {
+        return String::new();
+    }
+    let Ok(dir) = crate::app_settings::directory() else {
+        return String::new();
+    };
+    let file = match safe.as_str() {
+        "ezviz" => "ezviz-device-probe.log".to_string(),
+        "hejiaqin" => "hejiaqin-device-probe.log".to_string(),
+        other => format!("{other}-probe.log"),
+    };
+    std::fs::read_to_string(dir.join(file)).unwrap_or_default()
+}
 mod midea;
 mod narwal;
 mod panasonic_tv;
@@ -1550,6 +1591,7 @@ mod desktop {
                 Ok(())
             })
             .invoke_handler(crate::desktop_widgets::guard(tauri::generate_handler![
+                crate::third_party_probe_log,
                 crate::camera_decode::camera_decode_open,
                 crate::camera_decode::camera_decode_viewport,
                 crate::camera_decode::camera_decode_feed,
@@ -1721,7 +1763,6 @@ mod desktop {
                 crate::hejiaqin::hejiaqin_password_login,
                 crate::hejiaqin::hejiaqin_logout,
                 crate::hejiaqin::hejiaqin_media_url,
-                crate::hejiaqin::hejiaqin_probe_log,
                 crate::gree::gree_snapshot,
                 crate::gree::gree_refresh,
                 crate::gree::gree_discover,

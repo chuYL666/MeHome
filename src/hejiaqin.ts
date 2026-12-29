@@ -56,10 +56,6 @@ export async function hejiaqinMediaUrl(deviceId: string): Promise<HejiaqinMediaU
 export async function listenHejiaqinChanged(changed: () => void): Promise<() => void> {
   return listen('hejiaqin-changed', () => changed());
 }
-/** 诊断日志全文，供界面上「复制诊断日志」直接复制回传。 */
-export async function hejiaqinProbeLog(): Promise<string> {
-  try { return String(await invoke('hejiaqin_probe_log') ?? ''); } catch { return ''; }
-}
 
 /** 和家亲摄像头在九宫格/看板中使用的虚拟家庭与设备标识（与后端 `hejiaqin.rs` 一致）。 */
 export const HEJIAQIN_HOME_ID = 'hejiaqin-home';
