@@ -2,6 +2,9 @@
 .third-party-heading h2 { margin:0; font-size:20px; font-weight:600; }
 .third-party-heading p { margin:6px 0 0; font-size:12.5px; color:var(--text-secondary,#777); }
 .third-party-loading, .third-party-empty { margin:8px 0; font-size:13px; color:var(--text-secondary,#777); }
+.third-party-probe-copy { margin:-2px 0 8px; padding:5px 10px; border:1px solid var(--border-subtle,#e8e8e8); border-radius:8px; background:var(--surface-card,#fff); color:var(--text-secondary,#777); font:inherit; font-size:12px; cursor:pointer; }
+.third-party-probe-copy:hover { background:var(--surface-hover,#f2f5f4); color:var(--text-primary,#222); }
+.third-party-probe-copy:focus-visible { outline:2px solid var(--focus-ring,#50c0df); outline-offset:-2px; }
 .third-party-error { margin:0; font-size:12.5px; color:var(--status-error,#d93025); }
 
 .third-party-login-fold { display:flex; flex-direction:column; width:fit-content; min-width:196px; max-width:100%; border-radius:11px; border:1px solid var(--border-subtle,#e8e8e8); background:var(--surface-card,#fff); overflow:hidden; }

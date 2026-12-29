@@ -163,6 +163,60 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// 记录和家亲设备列表探测结果，方便排查「已连接但账号下没有摄像头」的原因。
+/// 只写路径、状态码、业务码与脱敏后的响应结构，不写手机号明文、会话或令牌。
+fn probe_log(line: String) {
+    let Ok(dir) = crate::app_settings::directory() else {
+        return;
+    };
+    let entry = format!("[{}] {line}\n", now());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("hejiaqin-device-probe.log"))
+    {
+        let _ = std::io::Write::write_all(&mut file, entry.as_bytes());
+    }
+}
+
+/// 把响应里的令牌、会话、账号标识替换成占位符，其余结构原样保留。
+fn redact_value(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                let lower = key.to_ascii_lowercase();
+                let sensitive = lower.contains("token")
+                    || lower.contains("session")
+                    || lower.contains("passid")
+                    || lower.contains("password")
+                    || lower.contains("secret");
+                if sensitive {
+                    *item = Value::String("<hidden>".into());
+                } else {
+                    redact_value(item);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn redacted_snapshot(value: &Value, limit: usize) -> String {
+    let mut copy = value.clone();
+    redact_value(&mut copy);
+    let text = serde_json::to_string(&copy).unwrap_or_default();
+    if text.chars().count() > limit {
+        text.chars().take(limit).collect::<String>() + "…(已截断)"
+    } else {
+        text
+    }
+}
+
 fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -499,6 +553,18 @@ async fn exchange_video_token(
         .map_err(|_| "无法连接和家亲视频服务，请检查网络后重试。".to_string())?;
     let status = response.status();
     let payload: Value = response.json().await.unwrap_or(Value::Null);
+    probe_log(format!(
+        "loginByHJQToken user={} http={} code={} msg={} body={}",
+        mask_mobile(phone),
+        status.as_u16(),
+        api_code_text(&payload),
+        payload
+            .get("msg")
+            .or_else(|| payload.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        redacted_snapshot(&payload, 600),
+    ));
     if status.is_success() {
         if let Some(token) = payload
             .pointer("/data/token")
@@ -744,15 +810,58 @@ async fn query_devices(phone: &str, token: &str) -> Result<Value, String> {
         ],
         path,
     );
-    let response = with_default_headers(http().get(format!("{VIDEO_BASE}{path}")), phone, token)
-        .query(&signed)
-        .send()
-        .await
-        .map_err(|_| "无法连接和家亲视频服务，请检查网络后重试。".to_string())?;
-    response
-        .json::<Value>()
-        .await
-        .map_err(|_| "和家亲设备列表返回了无法识别的内容。".to_string())
+    let masked = mask_mobile(phone);
+    let response = match with_default_headers(
+        http().get(format!("{VIDEO_BASE}{path}")),
+        phone,
+        token,
+    )
+    .query(&signed)
+    .send()
+    .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            probe_log(format!("queryList user={masked} 请求失败：{error}"));
+            return Err("无法连接和家亲视频服务，请检查网络后重试。".to_string());
+        }
+    };
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let data_len = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|list| list.len());
+    let top_keys = payload
+        .as_object()
+        .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+        .unwrap_or_default();
+    let item_keys = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .and_then(|list| list.first())
+        .and_then(Value::as_object)
+        .map(|map| map.keys().cloned().collect::<Vec<_>>().join(","))
+        .unwrap_or_default();
+    probe_log(format!(
+        "queryList user={masked} http={status} code={} msg={} dataLen={data_len:?} totalCount={} top=[{top_keys}] item=[{item_keys}] body={}",
+        api_code_text(&payload),
+        payload
+            .get("msg")
+            .or_else(|| payload.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        payload
+            .get("totalCount")
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "无".into()),
+        redacted_snapshot(&payload, 600),
+    ));
+    if payload.is_null() {
+        return Err("和家亲设备列表返回了无法识别的内容。".to_string());
+    }
+    Ok(payload)
 }
 
 async fn fetch_devices(state: &Arc<HejiaqinState>) -> Result<Vec<StoredDevice>, String> {
@@ -1243,6 +1352,15 @@ pub async fn hejiaqin_media_url(
 ) -> Result<HejiaqinMedia, String> {
     let state: Arc<HejiaqinState> = state.inner().clone();
     fetch_live_address(&state, &device_id).await
+}
+
+/// 把诊断日志整段读出来，界面上点一下就能复制，不用翻目录找文件。
+#[tauri::command]
+pub fn hejiaqin_probe_log() -> String {
+    let Ok(dir) = crate::app_settings::directory() else {
+        return String::new();
+    };
+    std::fs::read_to_string(dir.join("hejiaqin-device-probe.log")).unwrap_or_default()
 }
 
 #[cfg(test)]

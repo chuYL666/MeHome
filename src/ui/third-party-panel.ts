@@ -2,7 +2,7 @@ import {haierSwitchOn, haierValueText, type HaierAttribute, type HaierDevice, ty
 import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import type {EzvizSnapshot} from '../ezviz';
 import type {XiaoyiSnapshot} from '../xiaoyi';
-import type {HejiaqinSnapshot} from '../hejiaqin';
+import {hejiaqinProbeLog, type HejiaqinSnapshot} from '../hejiaqin';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {DaikinSnapshot, DiscoveredDaikin} from '../daikin';
 import type {GreeSnapshot, DiscoveredGree} from '../gree';
@@ -1446,6 +1446,34 @@ function hejiaqinLoginForm(host: HejiaqinHost, state: HejiaqinSnapshot, failure?
   return fold;
 }
 
+/** 「复制诊断日志」：一键把和家亲探测日志整段复制到剪贴板，直接粘回给助手。 */
+function hejiaqinProbeButton(): HTMLElement {
+  const button = element('button', 'third-party-probe-copy', '复制诊断日志');
+  button.type = 'button';
+  const reset = () => { button.textContent = '复制诊断日志'; };
+  button.addEventListener('click', () => {
+    void (async () => {
+      const text = await hejiaqinProbeLog();
+      if (!text.trim()) { button.textContent = '还没有诊断记录，先点刷新'; window.setTimeout(reset, 2600); return; }
+      let copied = false;
+      try { await navigator.clipboard.writeText(text); copied = true; } catch { copied = false; }
+      if (!copied) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.append(area);
+        area.select();
+        try { copied = document.execCommand('copy'); } catch { copied = false; }
+        area.remove();
+      }
+      button.textContent = copied ? '已复制，直接粘给助手' : '复制失败，可到设置目录取 hejiaqin-device-probe.log';
+      window.setTimeout(reset, 3200);
+    })();
+  });
+  return button;
+}
+
 function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   const section = element('section', 'third-party-provider third-party-hejiaqin');
   const snapshot = host.snapshot();
@@ -1464,6 +1492,7 @@ function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   if (failure) section.append(element('p', 'third-party-error', failure));
   if (!state.devices.length) {
     section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取和家亲设备…' : '和家亲账号下暂无摄像头。'));
+    if (!host.loading() && !state.loading) section.append(hejiaqinProbeButton());
     return section;
   }
   const grid = element('div', 'third-party-grid');

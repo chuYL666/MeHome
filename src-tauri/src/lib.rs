@@ -1721,6 +1721,7 @@ mod desktop {
                 crate::hejiaqin::hejiaqin_password_login,
                 crate::hejiaqin::hejiaqin_logout,
                 crate::hejiaqin::hejiaqin_media_url,
+                crate::hejiaqin::hejiaqin_probe_log,
                 crate::gree::gree_snapshot,
                 crate::gree::gree_refresh,
                 crate::gree::gree_discover,
