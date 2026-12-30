@@ -347,7 +347,17 @@ class Tile {
     this.downloading = false;
     this.downloadProgress = 0;
     this.downloadSaved = '';
+    // 后端在录制中途报的错（码流断了、编码参数变了），下载循环据此提前收尾保存。
+    this.downloadIssue = '';
+    this.downloadStartedAt = 0;
     this.downloadNode = undefined;
+    // 监控墙的 poll 把后端错误交到这里：下载中一旦出问题就立刻停止并保存已录到的部分。
+    (window as any).__pbStreamIssue = (text: string) => {
+      if (!this.downloading || !text) return;
+      if (this.downloadIssue) return;
+      this.downloadIssue = text;
+      this.pbNote(`后端告警：${text}`);
+    };
     // 批量生成封面时临时放开播放器重建预算，否则连切 5 段就会被判成「画面反复中断」。
     this.thumbBurst = false;
     this.thumbBusy = false;
@@ -1025,6 +1035,9 @@ class Tile {
 
   setState(state, text) {
     if (this.destroyed) return;
+    // 回放期间任何「回到直播」的状态回调一律忽略：以前回放刚起播、后端状态又报 live，
+    // 画面会突然跳回实时，看起来像点了没跳过去。退出回放时才把 playbackMode 置 false。
+    if (this.playbackMode && state === 'live') return;
     // 后端可能还认为这一路是 live，但本格已经因为反复重建/解码失败主动停喂。
     // 这时不能被下一轮 live 状态把黑屏和重试按钮盖掉。
     if (state === 'live' && this.feedSuspended) {
@@ -1687,7 +1700,9 @@ class Tile {
     preview.disabled = this.downloading || this.thumbBusy;
     preview.textContent = this.thumbBusy ? '生成中…' : '生成预览';
     if (this.downloading) {
-      info.textContent = `正在下载回放 ${Math.round(this.downloadProgress * 100)}%`;
+      info.textContent = this.downloadProgress >= 1
+        ? '正在保存到相册…'
+        : `正在下载回放 ${Math.round(this.downloadProgress * 100)}%`;
       info.classList.remove('warn');
     } else if (this.toolError) {
       info.textContent = this.toolError;
@@ -1766,13 +1781,20 @@ class Tile {
       await wait(1200);
       // 默认下 2 分钟：存储卡按分钟切段，但码流是连续的，一直录到 120 秒为止；
       // 万一摄像头只肯给到本段末尾，就把已经录到的收下，不要判成失败。
-      const total = Math.min(180, Math.max(120, Math.ceil(clip.duration || 60)));
+      // 用户点的是哪一格就下哪一格：按这一段的真实长度（一般 60 秒）录，
+      // 不再固定录 2 分钟——时间越短，中途断流的概率越低，也更快进相册。
+      const total = Math.min(90, Math.max(45, Math.ceil(clip.duration || 60)));
+      this.downloadStartedAt = Math.floor(Date.now() / 1000);
       const started = Date.now();
       const deadline = started + (total + 20) * 1000;
       while (this.downloading && Date.now() < deadline) {
         const seconds = (Date.now() - started) / 1000;
         this.downloadProgress = Math.min(0.999, seconds / total);
         this.paintTools();
+        if (this.downloadIssue) {
+          this.pbNote(`录制中途中断：${this.downloadIssue}`);
+          break;
+        }
         if (seconds >= total - 0.8) break;
         if (video?.ended && seconds > 3) break;
         await wait(300);
@@ -1793,8 +1815,24 @@ class Tile {
     this.paintDownload();
     this.paintTools();
     try {
-      const file = await this.recordHook?.(false, {});
+      let file: { fileName?: string } | null | undefined = null;
+      try {
+        file = await this.recordHook?.(false, {});
+      } catch (error) {
+        this.pbNote(`结束录制报错：${error?.message || error}`);
+      }
       this.downloadSaved = file?.fileName || '';
+      if (!this.downloadSaved) {
+        // 录制中途会话被重建时后端已经自动收尾落盘，这里按最近录像找回，
+        // 免得用户「进度 100% 却没有视频」还要再下一遍。
+        const recovered = await invoke<string | null>('mobile_latest_recording', {
+          since: this.downloadStartedAt,
+        }).catch(() => null);
+        if (recovered) {
+          this.downloadSaved = recovered;
+          this.pbNote(`找回刚录好的文件 ${recovered}`);
+        }
+      }
       this.pbNote(`结束录制 ${this.downloadSaved || '无文件'}`);
       if (this.downloadSaved) {
         // 下载完直接写系统相册，用户在相册/微信里就能看到，不用再点分享。
@@ -1808,7 +1846,10 @@ class Tile {
           }
         }
       }
-      if (!this.downloadSaved) flash('回放没有存下来，请重试');
+      if (!this.downloadSaved) {
+        this.toolError = '这段没录到画面（摄像头中途断流），请再点一次下载';
+        flash('回放没有存下来，请再点一次下载');
+      }
       else if (this.gallerySaved) flash(`已存到相册：${this.gallerySaved}`);
       else flash(`回放已下载，但写入相册失败：${this.galleryError || '未知原因'}`);
     } catch (error) {
@@ -1958,7 +1999,18 @@ class Tile {
     // 先发命令前就销毁旧直播播放器；即使命令失败，也不会继续保留旧直播画面。
     this.rebuildPlayer(true);
     try {
-      await this.playHook(clip, offset);
+      try {
+        await this.playHook(clip, offset);
+      } catch (error) {
+        const reason = `${error?.message || error}`;
+        // 前端按天缓存片段、后端只保留一份索引：切过日期或通道重建过之后，
+        // 这段就匹配不上。先重新拉一次索引（后端会重填），再试一次。
+        if (!/索引|播放位置无效/.test(reason)) throw error;
+        this.pbNote(`索引不匹配，刷新索引后重试：${reason}`);
+        const clips = await this.playbackHook?.();
+        if (clips?.length && !this.clipsNode?.classList.contains('hidden')) this.renderClips(clips);
+        await this.playHook(clip, offset);
+      }
       this.pbNote('回放命令已下发');
       // 画面出第一帧后抓一张当这段的封面，回放网格下次就能显示缩略图。
       void this.captureClipThumbnail(clip);
@@ -3042,7 +3094,14 @@ class Wall {
         if (row.features) {
           for (const tile of this.tilesOf(row.did)) tile.setFeatures(row.features);
         }
+        // 录制写入的告警单独走一条通道：既不污染播放状态机，也要让回放页立刻收尾保存。
+        if (row.state === 'record-warning') {
+          const warning = row.error?.message || '';
+          if (warning) (window as any).__pbStreamIssue?.(warning);
+          continue;
+        }
         const text = this.stateText(row);
+        if (text && row.state === 'error') (window as any).__pbStreamIssue?.(text);
         for (const tile of this.tilesOf(row.did)) tile.setState(row.state, text);
         if (row.state === 'error') {
           this.scheduleRetry(row.did, row.error?.retryable !== false);

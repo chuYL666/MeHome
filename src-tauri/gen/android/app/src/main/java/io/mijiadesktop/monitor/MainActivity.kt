@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -251,7 +252,7 @@ class MainActivity : TauriActivity() {
       return directory.absolutePath
     }
 
-    /// 把下载好的 mp4 直接写进系统相册（Movies/MeHome），相册和微信都能立刻看到。
+    /// 把下载好的 mp4 直接写进系统相册（DCIM/MeHome），相册和微信都能立刻看到。
     /// Android 10+ 用 MediaStore 写自己的文件不需要存储权限，返回相册里的相对路径。
     @JvmStatic
     fun saveToGallery(path: String): String {
@@ -264,7 +265,7 @@ class MainActivity : TauriActivity() {
         val values = ContentValues().apply {
           put(MediaStore.Video.Media.DISPLAY_NAME, display)
           put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-          put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/MeHome")
+          put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/MeHome")
           put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -279,7 +280,11 @@ class MainActivity : TauriActivity() {
         }
         val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
         resolver.update(uri, done, null, null)
-        "MeHome/$display"
+        // 有些相册只认自己扫过的条目，写完再主动扫一次，保证「已保存」后面真能看到。
+        runCatching {
+          MediaScannerConnection.scanFile(activity, arrayOf(file.absolutePath), arrayOf("video/mp4"), null)
+        }
+        "DCIM/MeHome/$display"
       } catch (error: Exception) {
         ""
       }

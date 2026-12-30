@@ -310,6 +310,8 @@ pub struct Control {
     pending_listen: Option<PendingListen>,
     listen: bool,
     recording: Option<(super::record_writer::Writer, RecordSettings, u8)>,
+    /// 本次录制是否已经发过写入告警，避免每帧刷事件。
+    record_warned: bool,
     model: String,
     firmware: Option<String>,
     rdt: rdt::Assembler,
@@ -437,6 +439,7 @@ impl Control {
             pending_listen: None,
             listen: false,
             recording: None,
+            record_warned: false,
             model,
             firmware,
             rdt: rdt::Assembler::default(),
@@ -692,6 +695,7 @@ impl Control {
                                 }
                                 let mut recorder = mp4::Recorder::new(&settings.path, rec_width, rec_height)?;
                                 self.record_cache.seed(&mut recorder, lens, at_timestamp)?;
+                                self.record_warned = false;
                                 self.recording = Some((
                                     super::record_writer::Writer::start(recorder)?,
                                     settings,
@@ -1131,14 +1135,18 @@ impl Control {
                 Ok(())
             };
             if let Err(error) = result {
-                let file = self.finish_recording().ok().flatten();
-                let _ = tx.try_send(Event {
-                    media_generation: self.stream_revision,
-                    stream_revision: self.stream_revision,
-                    error: Some(error),
-                    file,
-                    ..Event::state("operation-error")
-                });
+                // 不再因为某一帧写失败就把整段录制 take 掉：已经写进 mp4 的帧仍然有效，
+                // 前端收到告警可以提前停止，用户至少能拿到已录到的那一段。
+                if !self.record_warned {
+                    self.record_warned = true;
+                    let _ = tx.try_send(Event {
+                        media_generation: self.stream_revision,
+                        stream_revision: self.stream_revision,
+                        error: Some(error),
+                        file: None,
+                        ..Event::state("record-warning")
+                    });
+                }
             }
         }
         let mp4::FrameFormat::Audio(format) = format else {
@@ -1185,6 +1193,24 @@ impl Control {
                 .map(Some);
         }
         Ok(None)
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        // 会话被替换、重连或整体丢弃时，把还没收尾的录像收下来：即便前端没收到停止回执，
+        // 文件也已经落到「录制」目录，可以按「最近录像」找回，不会整段白录。
+        if let Some((writer, settings, _)) = self.recording.take() {
+            if let Ok(path) = writer.finish() {
+                let _ = settings.exports.register(
+                    &settings.home,
+                    settings.generation,
+                    &settings.did,
+                    path,
+                    "recording",
+                );
+            }
+        }
     }
 }
 

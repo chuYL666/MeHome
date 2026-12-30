@@ -10,8 +10,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-const QUEUE_BYTES: usize = 8 * 1024 * 1024;
-const QUEUE_PACKETS: usize = 512;
+// 回放拉流常以 2 倍速推送、4K 机型的码率又高，队列太小会让录制在几十秒后
+// 因写入跟不上直接被判失败（用户看到「进度 100% 却没有文件」）。这里放大到 48MB/4096 包。
+const QUEUE_BYTES: usize = 48 * 1024 * 1024;
+const QUEUE_PACKETS: usize = 4096;
 enum Message {
     Frame {
         format: mp4::FrameFormat,

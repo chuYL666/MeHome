@@ -587,6 +587,54 @@ async fn mobile_save_gallery(file_name: String) -> Result<String> {
     }
 }
 
+/// 找回「刚录完但前端没拿到文件名」的录像。
+/// 会话中途重建时后端会把录制自动收尾落盘，这里按修改时间取最近那个文件，
+/// 让「下载跑完了却没文件」能自动补救，而不是让用户重下一遍。
+#[tauri::command]
+fn mobile_latest_recording(since: Option<u64>) -> Result<Option<String>> {
+    let directory = crate::media_storage::get()?.recording_directory;
+    let since = since.unwrap_or(0);
+    let entries = std::fs::read_dir(&directory)
+        .map_err(|_| AppError::invalid("读取录像目录失败，请重新下载。"))?;
+    let mut best: Option<(std::time::SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let extension = path
+            .extension()
+            .map(|value| value.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if extension != "mp4" && extension != "mov" {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if meta.len() < 2048 {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        let seconds = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or(0);
+        if since > 0 && seconds + 5 < since {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        if best.as_ref().map_or(true, |(time, _)| modified > *time) {
+            best = Some((modified, name));
+        }
+    }
+    Ok(best.map(|(_, name)| name))
+}
+
 /// 从回放切回实时画面。
 #[tauri::command]
 async fn mobile_live(
@@ -2273,6 +2321,7 @@ pub fn run() {
             mobile_record,
             mobile_share_recording,
             mobile_save_gallery,
+            mobile_latest_recording,
             crate::ezviz::ezviz_snapshot,
             crate::ezviz::ezviz_login,
             crate::ezviz::ezviz_send_code,
