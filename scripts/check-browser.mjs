@@ -9,7 +9,7 @@ const candidates=[process.env.CHROME_PATH,path.join(process.env.PROGRAMFILES??''
 let browserPath;for(const candidate of candidates.filter(Boolean)){try{await fs.access(candidate);browserPath=candidate;break;}catch{}}if(!browserPath)throw Error('Set CHROME_PATH to an installed Chrome or Edge executable');
 const profile=await fs.mkdtemp(path.join(os.tmpdir(),'mijia-offline-browser-'));
 const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1421','--strictPort'],{windowsHide:true,stdio:'ignore'});
-const launchBrowser=()=>spawn(browserPath,['--headless=new','--disable-extensions','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9444','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
+const launchBrowser=()=>spawn(browserPath,['--headless=new','--disable-extensions','--no-first-run','--no-default-browser-check','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9444','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
 let browser=launchBrowser();
 
 import {pages,connect} from './perf/cdp.mjs';
@@ -36,6 +36,8 @@ const browserReady=async()=>{for(let n=0;n<100;n++){try{if((await pages(9444)).l
 const restartBrowser=async()=>{if(browser.exitCode===null)browser.kill();browser=launchBrowser();await browserReady();};
 try{
 await browserReady();
+// 回归断言以浅色为基线（深色由各脚本显式切换验证）；应用默认深色会让基线断言误报。
+{const c=await connect((await pages(9444))[0]);try{await c.call('Page.enable');await c.call('Page.navigate',{url:'http://127.0.0.1:1421/appearance.js'});for(let n=0;n<50;n++){try{if(await c.evaluate("location.origin==='http://127.0.0.1:1421'"))break;}catch{}await new Promise(r=>setTimeout(r,100));}await c.evaluate("localStorage.setItem('mijia.appearance.v1','light')");}finally{c.close();}}
 for(const [script,resultPath,...args]of entries){
  await fs.mkdir(path.dirname(resultPath),{recursive:true});
  let item;
