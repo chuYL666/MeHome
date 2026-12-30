@@ -1938,6 +1938,10 @@ body.tile-open .tabs { display: none !important; }
   background: var(--md-surface-container);
 }
 .third-device-info { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.third-device.is-shared { box-shadow: inset 3px 0 0 #FF8A3D; }
+@media (prefers-color-scheme: dark) {
+  .third-device.is-shared { box-shadow: inset 3px 0 0 #FFB37A; }
+}
 .third-device-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .third-device-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--md-on-surface-variant); font-size: 12px; }
 .third-actions { display: flex; flex-direction: column; gap: 8px; }

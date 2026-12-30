@@ -3888,11 +3888,11 @@ function thirdCard(provider) {
   if (snap.devices.length) {
     const list = node('div', 'third-devices');
     for (const device of snap.devices) {
-      const row = node('div', 'third-device');
+      const row = node('div', `third-device${device.shared ? ' is-shared' : ''}`);
       const info = node('div', 'third-device-info');
       info.append(
         node('span', 'third-device-name', device.name || '摄像头'),
-        node('span', 'third-device-meta', [device.model, device.categoryLabel, device.firmware].filter(Boolean).join(' · ') || '第三方摄像头'),
+        node('span', 'third-device-meta', [device.shared ? '共享' : '', device.model, device.categoryLabel, device.firmware].filter(Boolean).join(' · ') || '第三方摄像头'),
       );
       row.append(info, node('span', `heater-badge${device.online ? ' is-online' : ''}`, device.online ? '在线' : '离线'));
       list.append(row);
