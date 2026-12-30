@@ -646,7 +646,7 @@ fn trusted_update_url(url: &str) -> bool {
 /// 版本清单：一个几百字节的 JSON，走 raw CDN / 码云裸文件，比 GitHub Release 接口快得多，
 /// 也不会被 api.github.com 每小时 60 次的匿名限额卡住。清单拉不到才退回 Release 接口。
 const MANIFEST_URLS: [&str; 2] = [
-    "https://raw.githubusercontent.com/chuYL666/mijia-win/main/android-latest.json",
+    "https://raw.githubusercontent.com/chuYL666/MiHome-win/android-v1.3.42/android-latest.json",
     "https://gitee.com/CHUYONGLIN/mihome-wins/raw/master/android-latest.json",
 ];
 
