@@ -4548,12 +4548,14 @@ async function doHaierLogout() {
 const thirdSnapshot = {
   xiaoyi: { loggedIn: false, account: '', connected: false, loading: false, error: '', devices: [], smsSent: false },
   hejiaqin: { loggedIn: false, account: '', connected: false, loading: false, error: '', devices: [], smsSent: false },
+  unicom: { loggedIn: false, account: '', connected: false, loading: false, error: '', devices: [], smsSent: false },
 };
-const thirdBusy = { xiaoyi: '', hejiaqin: '' };
-const thirdLocalError = { xiaoyi: '', hejiaqin: '' };
+const thirdBusy = { xiaoyi: '', hejiaqin: '', unicom: '' };
+const thirdLocalError = { xiaoyi: '', hejiaqin: '', unicom: '' };
 const thirdForm = {
   xiaoyiMobile: '', xiaoyiCode: '',
   hejiaqinPhone: '', hejiaqinCode: '', hejiaqinPassword: '',
+  unicomToken: '',
 };
 let hejiaqinLoginMode = 'password';
 let thirdEventTimer = 0;
@@ -4569,7 +4571,7 @@ function normalizeThirdSnapshot(provider, raw) {
   const value = raw && typeof raw === 'object' ? raw : {};
   return {
     loggedIn: Boolean(value.loggedIn),
-    account: value.account ? String(value.account) : '',
+    account: value.account ? String(value.account) : value.mobile ? String(value.mobile) : '',
     connected: Boolean(value.connected),
     loading: Boolean(value.loading),
     error: value.error ? String(value.error) : '',
@@ -4583,16 +4585,18 @@ function thirdSignature() {
     const snap = thirdSnapshot[provider];
     return `${snap.loggedIn ? 1 : 0}:${snap.devices.map((device) => `${device.id}:${device.online ? 1 : 0}`).join(',')}`;
   };
-  return `${part('xiaoyi')}|${part('hejiaqin')}`;
+  return `${part('xiaoyi')}|${part('hejiaqin')}|${part('unicom')}`;
 }
 
 async function loadThirdSnapshots() {
-  const [xiaoyi, hejiaqin] = await Promise.all([
+  const [xiaoyi, hejiaqin, unicom] = await Promise.all([
     invoke('xiaoyi_snapshot').catch(() => null),
     invoke('hejiaqin_snapshot').catch(() => null),
+    invoke('unicom_snapshot').catch(() => null),
   ]);
   if (xiaoyi) thirdSnapshot.xiaoyi = normalizeThirdSnapshot('xiaoyi', xiaoyi);
   if (hejiaqin) thirdSnapshot.hejiaqin = normalizeThirdSnapshot('hejiaqin', hejiaqin);
+  if (unicom) thirdSnapshot.unicom = normalizeThirdSnapshot('unicom', unicom);
 }
 
 function thirdMessage(provider) {
@@ -4630,7 +4634,7 @@ async function thirdAction(provider, kind, action) {
     if (kind === 'login' || kind === 'password') {
       if (provider === 'xiaoyi') {
         thirdForm.xiaoyiCode = '';
-      } else {
+      } else if (provider === 'hejiaqin') {
         thirdForm.hejiaqinCode = '';
         thirdForm.hejiaqinPassword = '';
       }
@@ -4672,6 +4676,16 @@ function xiaoyiLogin() {
     return;
   }
   void thirdAction('xiaoyi', 'login', () => invoke('xiaoyi_login', { mobile, code }));
+}
+
+function unicomLogin() {
+  const token = String(thirdForm.unicomToken || '').trim();
+  if (token.length < 16) {
+    thirdLocalError.unicom = '请粘贴完整的 token_online。';
+    renderThird();
+    return;
+  }
+  void thirdAction('unicom', 'login', () => invoke('unicom_login', { tokenOnline: token }));
 }
 
 function hejiaqinSendCode() {
@@ -4899,17 +4913,24 @@ function ezvizCard() {
   return section;
 }
 
+const THIRD_BRANDS = {
+  xiaoyi: { icon: '翼', iconClass: '', title: '小翼管家 / 天翼看家' },
+  hejiaqin: { icon: '亲', iconClass: ' hejiaqin', title: '和家亲 / 移动爱家' },
+  unicom: { icon: '联', iconClass: ' unicom', title: '联通看家 / 联通智家' },
+};
+
 function thirdCard(provider) {
   const snap = thirdSnapshot[provider];
   const busy = Boolean(thirdBusy[provider]);
+  const meta = THIRD_BRANDS[provider];
   const section = node('section', 'third-brand');
   const head = node('div', 'third-brand-head');
   head.append(
-    node('span', `third-brand-icon${provider === 'hejiaqin' ? ' hejiaqin' : ''}`, provider === 'xiaoyi' ? '翼' : '亲'),
+    node('span', `third-brand-icon${meta.iconClass}`, meta.icon),
   );
   const titles = node('div', 'third-brand-head-text');
   titles.append(
-    node('h2', '', provider === 'xiaoyi' ? '小翼管家 / 天翼看家' : '和家亲 / 移动爱家'),
+    node('h2', '', meta.title),
     node('span', 'supporting', snap.loggedIn ? (snap.account || '已登录') : '未登录'),
   );
   head.append(titles);
@@ -4952,6 +4973,21 @@ function thirdCard(provider) {
       login.addEventListener('click', xiaoyiLogin);
       section.append(login);
       section.append(node('p', 'heater-login-tip', '用绑定了天翼看家摄像头的小翼管家手机号接收短信验证码登录。'));
+    } else if (provider === 'unicom') {
+      const area = node('textarea', 'field third-token');
+      area.rows = 3;
+      area.placeholder = '在这里粘贴 token_online';
+      area.spellcheck = false;
+      area.value = String(thirdForm.unicomToken || '');
+      area.disabled = busy;
+      area.addEventListener('input', () => { thirdForm.unicomToken = area.value.trim(); });
+      section.append(area);
+      const login = node('button', 'filled third-submit', thirdBusy.unicom === 'login' ? '登录中…' : '登录联通看家');
+      login.type = 'button';
+      login.disabled = busy;
+      login.addEventListener('click', unicomLogin);
+      section.append(login);
+      section.append(node('p', 'heater-login-tip', '联通看家没有账号密码登录：在联通智家 → 看家里（或 we.wo.cn 网页版）抓 loginxhm.10010.com/mobileService/onLine.htm 请求体中的 token_online 粘到这里，长期有效，只保存在本机。'));
     } else {
       const tabs = node('div', 'third-tabs');
       for (const [mode, label] of [['password', '密码登录'], ['sms', '验证码登录']]) {
@@ -4999,7 +5035,7 @@ function thirdCard(provider) {
       const info = node('div', 'third-device-info');
       info.append(
         node('span', 'third-device-name', device.name || '摄像头'),
-        node('span', 'third-device-meta', [device.shared ? '共享' : '', device.model, device.categoryLabel, device.firmware].filter(Boolean).join(' · ') || '第三方摄像头'),
+        node('span', 'third-device-meta', [device.shared ? '共享' : '', device.model, device.channel ? `通道 ${device.channel}` : '', device.categoryLabel, device.firmware].filter(Boolean).join(' · ') || '第三方摄像头'),
       );
       row.append(info, node('span', `heater-badge${device.online ? ' is-online' : ''}`, device.online ? '在线' : '离线'));
       list.append(row);
@@ -5021,7 +5057,7 @@ function thirdCard(provider) {
 function renderThird() {
   const cards = el('third-cards');
   if (!cards) return;
-  cards.replaceChildren(haierCard(), thirdCard('xiaoyi'), thirdCard('hejiaqin'), ezvizCard());
+  cards.replaceChildren(haierCard(), thirdCard('xiaoyi'), thirdCard('hejiaqin'), thirdCard('unicom'), ezvizCard());
 }
 
 async function openThird() {
@@ -5038,7 +5074,7 @@ async function openThird() {
 
 async function refreshThirdAll() {
   void refreshHaier(true);
-  const providers = ['xiaoyi', 'hejiaqin'].filter((provider) => thirdSnapshot[provider].loggedIn);
+  const providers = ['xiaoyi', 'hejiaqin', 'unicom'].filter((provider) => thirdSnapshot[provider].loggedIn);
   if (!providers.length) {
     await loadThirdSnapshots();
     if (thirdScreenVisible) renderThird();
@@ -5081,6 +5117,7 @@ async function handleThirdChanged() {
 el('third-refresh').addEventListener('click', () => void refreshThirdAll());
 void listen('xiaoyi-changed', () => void handleThirdChanged()).catch(() => {});
 void listen('hejiaqin-changed', () => void handleThirdChanged()).catch(() => {});
+void listen('unicom-changed', () => void handleThirdChanged()).catch(() => {});
 void listen('ezviz-changed', () => { void (async () => { await loadEzvizSnapshot(); if (thirdScreenVisible) renderThird(); })(); }).catch(() => {});
 
 void listen('haier-changed', () => {

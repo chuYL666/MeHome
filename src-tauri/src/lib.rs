@@ -11,6 +11,9 @@ pub mod ezviz;
 pub mod hejiaqin;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub mod hejiaqin_wall;
+pub mod unicom;
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod unicom_wall;
 #[cfg(feature = "desktop")]
 pub mod app_update;
 pub mod auth;

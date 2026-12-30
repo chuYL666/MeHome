@@ -742,21 +742,22 @@ fn site_url(name: &str) -> String {
 fn pages_url(name: &str) -> String {
     format!("{PAGES_BASE}/gh/{name}")
 }
-/// 下载源只允许 GitHub 直链、家庭下载站镜像或 Pages 备用镜像，避免被当成任意文件下载器。
+/// 下载源只允许码云直链、GitHub 直链、家庭下载站镜像或 Pages 备用镜像，避免被当成任意文件下载器。
 fn trusted_update_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else { return false };
     parsed.scheme() == "https"
         && matches!(
             parsed.host_str(),
-            Some("github.com" | SITE_HOST | PAGES_HOST)
+            Some("gitee.com" | "github.com" | SITE_HOST | PAGES_HOST)
         )
 }
 
-/// 版本清单：一个几百字节的 JSON，走 raw CDN / 码云裸文件，比 GitHub Release 接口快得多，
+/// 版本清单：一个几百字节的 JSON，走码云裸文件 / raw CDN，比 GitHub Release 接口快得多，
 /// 也不会被 api.github.com 每小时 60 次的匿名限额卡住。清单拉不到才退回 Release 接口。
+/// 码云放在第一位：国内直连快，GitHub raw 经常要等十几秒甚至超时。
 const MANIFEST_URLS: [&str; 2] = [
-    "https://raw.githubusercontent.com/chuYL666/MiHome-win/android-v1.3.42/android-latest.json",
     "https://gitee.com/CHUYONGLIN/mihome-wins/raw/master/android-latest.json",
+    "https://raw.githubusercontent.com/chuYL666/MiHome-win/android-v1.3.42/android-latest.json",
 ];
 
 /// 读清单判断有没有新版本。返回 None 表示所有清单源都不可用，交给 Release 接口兜底。
@@ -766,6 +767,7 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    let mut seen = false;
     for base in MANIFEST_URLS {
         // 加时间戳避开 CDN 缓存，刚发的新版本能立刻看到。
         let url = format!("{base}?t={stamp}");
@@ -784,17 +786,10 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
         let Some(version) = parse_version(version_text) else {
             continue;
         };
+        seen = true;
         if version <= current_version {
-            return Some(UpdateInfo {
-                has_update: false,
-                version: current.to_owned(),
-                notes: String::new(),
-                apk_url: None,
-                pages_url: None,
-                github_url: None,
-                size: None,
-                sha256: None,
-            });
+            // 这个源比当前版本旧（镜像同步滞后），继续看下一个源，避免漏掉新版本。
+            continue;
         }
         let github_url = value["githubUrl"].as_str().unwrap_or("").to_owned();
         if !trusted_update_url(&github_url) {
@@ -826,6 +821,19 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
             github_url: Some(github_url),
             size: value["size"].as_u64(),
             sha256: value["sha256"].as_str().map(str::to_owned),
+        });
+    }
+    // 所有清单都读到了但都不比当前版本新：确认已是最新。None 只留给「全部源都不可用」。
+    if seen {
+        return Some(UpdateInfo {
+            has_update: false,
+            version: current.to_owned(),
+            notes: String::new(),
+            apk_url: None,
+            pages_url: None,
+            github_url: None,
+            size: None,
+            sha256: None,
         });
     }
     None
@@ -1606,6 +1614,11 @@ async fn third_party_wall_devices(provider: Option<&str>) -> Vec<Device> {
             out.extend(household.devices);
         }
     }
+    if provider.is_none() || provider == Some("unicom") {
+        if let Some(household) = crate::unicom::wall_household().await {
+            out.extend(household.devices);
+        }
+    }
     out.retain(crate::monitor::eligible);
     out
 }
@@ -1614,7 +1627,7 @@ async fn third_party_wall_devices(provider: Option<&str>) -> Vec<Device> {
 #[tauri::command]
 async fn mobile_third_party_devices(provider: String) -> Result<Vec<Device>> {
     match provider.as_str() {
-        "xiaoyi" | "hejiaqin" => Ok(third_party_wall_devices(Some(&provider)).await),
+        "xiaoyi" | "hejiaqin" | "unicom" => Ok(third_party_wall_devices(Some(&provider)).await),
         _ => Err(AppError::invalid("未知的第三方摄像头来源。")),
     }
 }
@@ -2195,6 +2208,7 @@ pub fn run() {
                 crate::haier::set_data_dir(dir.clone());
                 crate::xiaoyi::set_data_dir(dir.clone());
                 crate::hejiaqin::set_data_dir(dir.clone());
+                crate::unicom::set_data_dir(dir.clone());
                 #[cfg(target_os = "android")]
                 {
                     crate::platform_paths::set_local_data_dir(dir.clone());
@@ -2208,6 +2222,7 @@ pub fn run() {
             crate::haier::install(&app.handle());
             crate::xiaoyi::install(&app.handle());
             crate::hejiaqin::install(&app.handle());
+            crate::unicom::setup(&app.handle());
             crate::ezviz::install(&app.handle());
             let restore_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2292,6 +2307,10 @@ pub fn run() {
             crate::hejiaqin::hejiaqin_password_login,
             crate::hejiaqin::hejiaqin_logout,
             crate::hejiaqin::hejiaqin_media_url,
+            crate::unicom::unicom_snapshot,
+            crate::unicom::unicom_login,
+            crate::unicom::unicom_logout,
+            crate::unicom::unicom_refresh,
             crate::utility::utility_state,
             crate::utility::utility_csg_send_code,
             crate::utility::utility_csg_login,
