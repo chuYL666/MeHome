@@ -548,6 +548,45 @@ async fn mobile_share_recording(file_name: String) -> Result<()> {
     Ok(())
 }
 
+/// 把下载好的录像存进系统相册，相册和微信里直接能看，不依赖分享面板。
+#[tauri::command]
+async fn mobile_save_gallery(file_name: String) -> Result<String> {
+    let name = file_name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err(AppError::invalid("录像文件名无效。"));
+    }
+    let directory = crate::media_storage::get()?.recording_directory;
+    let path = std::path::PathBuf::from(directory).join(name);
+    if !path.is_file() {
+        return Err(AppError::invalid("录像文件不存在，请重新下载。"));
+    }
+    let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+    if size < 2048 {
+        return Err(AppError::invalid("录像文件是空的（不足 2KB），请重新下载。"));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let saved = save_to_gallery(path.to_string_lossy().as_ref())?;
+        if saved.is_empty() {
+            return Err(AppError::new(
+                "mediaStorage",
+                "写入相册失败，请确认系统相册可用后重试。",
+                true,
+            ));
+        }
+        return Ok(saved);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        Err(AppError::new(
+            "mediaStorage",
+            "当前平台不支持保存到相册。",
+            true,
+        ))
+    }
+}
+
 /// 从回放切回实时画面。
 #[tauri::command]
 async fn mobile_live(
@@ -1860,6 +1899,36 @@ fn share_file(path: &str) -> Result<()> {
     })
 }
 
+/// 把录好的 mp4 直接写进系统相册（Movies/MeHome），返回相册里的相对路径。
+#[cfg(target_os = "android")]
+fn save_to_gallery(path: &str) -> Result<String> {
+    use jni::objects::{JObject, JString, JValue};
+    with_main_class("mediaStorage", "保存到相册", |env, class| {
+        let path = env
+            .new_string(path)
+            .map_err(|_| AppError::new("mediaStorage", "保存到相册失败", true))?;
+        let value = env
+            .call_static_method(
+                class,
+                "saveToGallery",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&JObject::from(path))],
+            )
+            .map_err(|_| AppError::new("mediaStorage", "保存到相册失败", true))?;
+        let object = value
+            .l()
+            .map_err(|_| AppError::new("mediaStorage", "保存到相册失败", true))?;
+        if object.is_null() {
+            return Ok(String::new());
+        }
+        let text: String = env
+            .get_string(&JString::from(object))
+            .map_err(|_| AppError::new("mediaStorage", "保存到相册失败", true))?
+            .into();
+        Ok(text)
+    })
+}
+
 #[cfg(target_os = "android")]
 fn native_feed(id: &str, data: &[u8], revision: u64) -> Result<()> {
     use jni::objects::{JObject, JValue};
@@ -2182,6 +2251,7 @@ pub fn run() {
             mobile_playback,
             mobile_record,
             mobile_share_recording,
+            mobile_save_gallery,
             crate::ezviz::ezviz_snapshot,
             crate::ezviz::ezviz_login,
             crate::ezviz::ezviz_send_code,

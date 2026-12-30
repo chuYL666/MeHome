@@ -1772,8 +1772,24 @@ body.tile-open .tabs { display: none !important; }
   font-weight: 600;
   color: var(--md-on-surface);
 }
-.pb-timeline { position: relative; flex: none; margin: 0 12px 4px; height: 56px; }
-.pb-canvas { display: block; width: 100%; height: 56px; }
+.pb-timeline { position: relative; flex: none; margin: 0 12px 4px; height: 56px; touch-action: none; }
+.pb-canvas { display: block; width: 100%; height: 56px; pointer-events: none; }
+.pb-tip {
+  position: absolute;
+  top: -2px;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  font-style: normal;
+  white-space: nowrap;
+  color: var(--pb-tip-text, #fff);
+  background: var(--pb-tip-bg, rgba(18, 22, 30, .86));
+  pointer-events: none;
+}
+.pb-tip.hidden { display: none; }
 .pb-marker {
   position: absolute;
   top: 4px;

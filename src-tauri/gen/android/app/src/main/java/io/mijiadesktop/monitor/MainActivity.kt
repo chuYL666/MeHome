@@ -1,6 +1,7 @@
 package io.mijiadesktop.monitor
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.ActivityInfo
@@ -9,6 +10,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -247,6 +249,40 @@ class MainActivity : TauriActivity() {
       val directory = File(base, "MeHome")
       directory.mkdirs()
       return directory.absolutePath
+    }
+
+    /// 把下载好的 mp4 直接写进系统相册（Movies/MeHome），相册和微信都能立刻看到。
+    /// Android 10+ 用 MediaStore 写自己的文件不需要存储权限，返回相册里的相对路径。
+    @JvmStatic
+    fun saveToGallery(path: String): String {
+      val activity = current ?: return ""
+      val file = File(path)
+      if (!file.isFile) return ""
+      return try {
+        val resolver = activity.contentResolver
+        val display = if (file.name.endsWith(".mp4", true)) file.name else "${file.name}.mp4"
+        val values = ContentValues().apply {
+          put(MediaStore.Video.Media.DISPLAY_NAME, display)
+          put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+          put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/MeHome")
+          put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: return ""
+        val written = resolver.openOutputStream(uri)?.use { output ->
+          file.inputStream().use { input -> input.copyTo(output) }
+          true
+        } ?: false
+        if (!written) {
+          runCatching { resolver.delete(uri, null, null) }
+          return ""
+        }
+        val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+        resolver.update(uri, done, null, null)
+        "MeHome/$display"
+      } catch (error: Exception) {
+        ""
+      }
     }
 
     /// 把录好的 mp4 交给系统分享面板：存相册、发微信、传别的设备都行。

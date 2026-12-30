@@ -357,6 +357,9 @@ class Tile {
     this.previewNode = undefined;
     this.recordHook = undefined;
     this.shareHook = undefined;
+    this.galleryHook = undefined;
+    this.gallerySaved = '';
+    this.galleryError = '';
     this.fullNode = undefined;
     this.playbackRebuildTimer = 0;
     this.waitingKeyframe = true;
@@ -1312,7 +1315,7 @@ class Tile {
       next.disabled = index <= 0;
       this.clipShown = 0;
       drawTimeline();
-      renderGrid();
+      renderGrid(true);
     };
     const step = (delta) => {
       const index = this.clipDays.indexOf(this.clipDay) + delta;
@@ -1339,6 +1342,9 @@ class Tile {
     const marker = document.createElement('i');
     marker.className = 'pb-marker hidden';
     timeline.append(marker);
+    const tip = document.createElement('b');
+    tip.className = 'pb-tip hidden';
+    timeline.append(tip);
 
     const drawTimeline = () => {
       if (!canvas.isConnected) {
@@ -1423,13 +1429,22 @@ class Tile {
     themeRedrawHooks.add(drawTimeline);
 
     const dayStartSeconds = () => Math.floor(new Date(`${this.clipDay}T00:00:00`).getTime() / 1000);
-    const seekAt = (clientX) => {
+    // 拖动轴上的指针就能连续选时间：按住左右滑，指针跟手并显示时刻，
+    // 松手才真正起播，避免拖动过程中反复建流。
+    const locate = (clientX: number, commit: boolean) => {
       const rect = timeline.getBoundingClientRect();
       if (!rect.width) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       const target = dayStartSeconds() + Math.round(ratio * 86400);
       marker.classList.remove('hidden');
       marker.style.left = `${ratio * 100}%`;
+      const when = new Date(target * 1000);
+      const clock = `${`${when.getHours()}`.padStart(2, '0')}:${`${when.getMinutes()}`.padStart(2, '0')}`;
+      tip.textContent = clock;
+      tip.style.left = `${Math.min(90, Math.max(10, ratio * 100))}%`;
+      tip.classList.remove('hidden');
+      if (!commit) return;
+      tip.classList.add('hidden');
       const rows = dayClips(this.clipDay);
       if (!rows.length) return;
       // 找覆盖这一刻的段；点在没有录像的空档时退到最近的前一段。
@@ -1440,10 +1455,35 @@ class Tile {
       const offset = Math.max(0, Math.min(Math.max(1, pick.duration || 60) - 1, target - pick.start));
       void this.startPlayback(pick, offset);
     };
-    timeline.addEventListener('click', (event) => {
+    let dragId = -1;
+    timeline.addEventListener('pointerdown', (event) => {
       event.stopPropagation();
-      seekAt(event.clientX);
+      event.preventDefault();
+      dragId = event.pointerId;
+      try {
+        timeline.setPointerCapture(event.pointerId);
+      } catch {
+        /* 老 WebView 不支持捕获也不影响拖动 */
+      }
+      locate(event.clientX, false);
     });
+    timeline.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== dragId) return;
+      event.preventDefault();
+      locate(event.clientX, false);
+    });
+    const endDrag = (event: PointerEvent) => {
+      if (event.pointerId !== dragId) return;
+      dragId = -1;
+      try {
+        timeline.releasePointerCapture(event.pointerId);
+      } catch {
+        /* 已经释放过就忽略 */
+      }
+      locate(event.clientX, true);
+    };
+    timeline.addEventListener('pointerup', endDrag);
+    timeline.addEventListener('pointercancel', endDrag);
 
     // 片段网格：每张卡一个时段，播过的段会把封面缓存下来直接显示。
     const scroll = document.createElement('div');
@@ -1462,7 +1502,10 @@ class Tile {
       this.clipShown = (this.clipShown || 0) + 60;
       renderGrid();
     });
-    const renderGrid = () => {
+    // keepScroll：点某个较早的片段时列表不能弹回最新那段，否则每点一次都要重新往下拉。
+    // 只有切日期/换设备这种整批替换才回到顶部。
+    const renderGrid = (resetScroll = false) => {
+      const keepTop = resetScroll ? 0 : scroll.scrollTop;
       const dayRows = dayClips(this.clipDay);
       const showEvents = eventReliable(dayRows);
       const rows = dayRows.slice().sort((a, b) => b.start - a.start);
@@ -1516,7 +1559,7 @@ class Tile {
         entries.push({ clip, card });
       }
       more.classList.toggle('hidden', rows.length <= shown);
-      scroll.scrollTop = 0;
+      scroll.scrollTop = keepTop;
     };
     this.paintClips = () => {
       drawTimeline();
@@ -1668,7 +1711,10 @@ class Tile {
     try {
       flash('正在下载存储卡回放…');
       await this.startPlayback(clip, 0);
-      await this.waitFirstFrame(9000);
+      // 录制是后端直接 remux 码流，得起播后等后端真的开始推流，否则录不到关键帧，
+      // 停止时后端只能交出空文件，前端就表现为「下载失败」。
+      await this.waitFirstFrame(12000);
+      await wait(600);
       const video = this.video;
       const file = await this.recordHook(true, {
         width: video?.videoWidth || 0,
@@ -1677,13 +1723,19 @@ class Tile {
       });
       if (!file) throw new Error('录像未能开始');
       await video?.play?.().catch(() => {});
-      const total = Math.max(1, clip.duration || 60);
+      // 让 remux 先拿到关键帧再开始计时，成品才不会比预期短一截。
+      await wait(1200);
+      // 默认下 2 分钟：存储卡按分钟切段，但码流是连续的，一直录到 120 秒为止；
+      // 万一摄像头只肯给到本段末尾，就把已经录到的收下，不要判成失败。
+      const total = Math.min(180, Math.max(120, Math.ceil(clip.duration || 60)));
       const started = Date.now();
       const deadline = started + (total + 20) * 1000;
       while (this.downloading && Date.now() < deadline) {
-        this.downloadProgress = Math.min(0.999, (Date.now() - started) / 1000 / total);
+        const seconds = (Date.now() - started) / 1000;
+        this.downloadProgress = Math.min(0.999, seconds / total);
         this.paintTools();
-        if ((Date.now() - started) / 1000 >= total - 0.8) break;
+        if (seconds >= total - 0.8) break;
+        if (video?.ended && seconds > 3) break;
         await wait(300);
       }
     } catch (error) {
@@ -1700,7 +1752,21 @@ class Tile {
     try {
       const file = await this.recordHook?.(false, {});
       this.downloadSaved = file?.fileName || '';
-      flash(this.downloadSaved ? `回放已保存：${this.downloadSaved}` : '回放没有存下来，请重试');
+      if (this.downloadSaved) {
+        // 下载完直接写系统相册，用户在相册/微信里就能看到，不用再点分享。
+        this.gallerySaved = '';
+        this.galleryError = '';
+        if (this.galleryHook) {
+          try {
+            this.gallerySaved = (await this.galleryHook(this.downloadSaved)) || '';
+          } catch (error) {
+            this.galleryError = `${error?.message || error}`;
+          }
+        }
+      }
+      if (!this.downloadSaved) flash('回放没有存下来，请重试');
+      else if (this.gallerySaved) flash(`已存到相册：${this.gallerySaved}`);
+      else flash(`回放已下载，但写入相册失败：${this.galleryError || '未知原因'}`);
     } catch (error) {
       flash(`保存回放失败：${error?.message || error}`);
     }
@@ -2520,6 +2586,7 @@ class Wall {
           })
         : Promise.reject(new Error('未连接'));
     tile.shareHook = (fileName) => invoke('mobile_share_recording', { fileName });
+    tile.galleryHook = (fileName) => invoke('mobile_save_gallery', { fileName });
     tile.retryHook = () => this.retryDevice(did, true);
     tile.manualRetryHook = () => this.manualRetry(did);
     tile.onAspectChange = () => this.layoutTiles();
