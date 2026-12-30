@@ -58,6 +58,13 @@ impl AppState {
                 .excluded_device_ids;
             homes.push(household);
         }
+        if let Some(mut household) = crate::unicom::wall_household().await {
+            household.excluded_device_ids = store
+                .view(&scope, crate::unicom::WALL_HOME_ID)?
+                .monitor
+                .excluded_device_ids;
+            homes.push(household);
+        }
         let (_, current, current_scope) = self.monitor_account().await?;
         if current != generation || current_scope != scope {
             return Err(AppError::stale());

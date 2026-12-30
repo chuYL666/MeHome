@@ -191,12 +191,16 @@ impl Group {
                 }
             };
             let result = async {
-                if crate::xiaoyi::is_wall_did(&device.did) || crate::hejiaqin::is_wall_did(&device.did) {
+                if crate::xiaoyi::is_wall_did(&device.did)
+                    || crate::hejiaqin::is_wall_did(&device.did)
+                    || crate::unicom::is_wall_did(&device.did)
+                {
                     drop(initial_turn);
                     let did = device.did.clone();
                     let home_id = home.id.clone();
                     let group_generation = group.generation;
                     let xiaoyi = crate::xiaoyi::is_wall_did(&did);
+                    let unicom = crate::unicom::is_wall_did(&did);
                     return stream.start_external(
                         home_id,
                         group_generation,
@@ -205,6 +209,18 @@ impl Group {
                         move |tx, stop, poll, last_frame, authenticated, started, listen, quality| {
                             if xiaoyi {
                                 crate::xiaoyi_wall::run_worker(
+                                    &did,
+                                    tx,
+                                    stop,
+                                    poll,
+                                    last_frame,
+                                    authenticated,
+                                    started,
+                                    listen,
+                                    quality,
+                                )
+                            } else if unicom {
+                                crate::unicom_wall::run_worker(
                                     &did,
                                     tx,
                                     stop,

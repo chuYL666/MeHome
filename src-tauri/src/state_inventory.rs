@@ -51,9 +51,14 @@ impl AppState {
         let (home, generation) = self.context_identity().await?;
         // 小翼管家/和家亲是本地虚拟家庭，没有对应的米家云端家庭接口；
         // 直接从已登录的第三方账号快照同步设备，避免定时刷新一直报错。
-        if home == crate::xiaoyi::WALL_HOME_ID || home == crate::hejiaqin::WALL_HOME_ID {
+        if home == crate::xiaoyi::WALL_HOME_ID
+            || home == crate::hejiaqin::WALL_HOME_ID
+            || home == crate::unicom::WALL_HOME_ID
+        {
             let household = if home == crate::xiaoyi::WALL_HOME_ID {
                 crate::xiaoyi::wall_household().await
+            } else if home == crate::unicom::WALL_HOME_ID {
+                crate::unicom::wall_household().await
             } else {
                 crate::hejiaqin::wall_household().await
             }

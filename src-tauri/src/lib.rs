@@ -24,6 +24,8 @@ mod xiaoyi;
 mod xiaoyi_wall;
 mod hejiaqin;
 mod hejiaqin_wall;
+mod unicom;
+mod unicom_wall;
 
 /// 往某个第三方通道的探测日志追加一行纯文本，界面上的「复制诊断」会整段读走。
 pub fn third_party_log(channel: &str, line: &str) {
@@ -1547,6 +1549,7 @@ mod desktop {
                 crate::ezviz::install(app.handle());
                 crate::xiaoyi::install(app.handle());
                 crate::hejiaqin::install(app.handle());
+                crate::unicom::setup(app.handle());
                 crate::lan_camera::install(app.handle());
                 crate::haier::install(app.handle());
                 crate::midea::install(app.handle());
@@ -1731,6 +1734,10 @@ mod desktop {
                 crate::hejiaqin::hejiaqin_password_login,
                 crate::hejiaqin::hejiaqin_logout,
                 crate::hejiaqin::hejiaqin_media_url,
+                crate::unicom::unicom_snapshot,
+                crate::unicom::unicom_login,
+                crate::unicom::unicom_logout,
+                crate::unicom::unicom_refresh,
                 crate::haier::haier_snapshot,
                 crate::haier::haier_login,
                 crate::haier::haier_logout,

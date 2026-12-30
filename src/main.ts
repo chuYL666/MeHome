@@ -59,13 +59,14 @@ import {speakerPage} from './ui/speaker-page';
 import {mountMusicPanel} from './ui/music-panel';
 import {titlebarIcon} from './ui/titlebar-icon';
 import {haierLogin as haierLoginApi,haierLogout as haierLogoutApi,haierRefresh as haierRefreshApi,haierSet as haierSetApi,haierSnapshot as haierSnapshotApi,listenHaierChanged,type HaierSnapshot} from './haier';
-import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage,xiaoyiDevicePage,hejiaqinDevicePage} from './ui/third-party-panel';
+import {thirdPartyRoom,thirdPartyDevicePage,mideaDevicePage,ezvizDevicePage,xiaoyiDevicePage,hejiaqinDevicePage,unicomDevicePage} from './ui/third-party-panel';
 import {requestMonitorCameraFocus} from './monitor-focus';
 import {lanCameraDiscover as lanCameraDiscoverApi,lanCameraProbe as lanCameraProbeApi,lanCameraRemove as lanCameraRemoveApi,lanCameraSave as lanCameraSaveApi,lanCameraSnapshot as lanCameraSnapshotApi,listenLanCameraChanged,type DiscoveredCamera,type LanCameraSnapshot} from './lan-camera';
 import {ecovacsLogin as ecovacsLoginApi,ecovacsLogout as ecovacsLogoutApi,ecovacsRefresh as ecovacsRefreshApi,ecovacsControl as ecovacsControlApi,ecovacsSnapshot as ecovacsSnapshotApi,listenEcovacsChanged,type EcovacsSnapshot,type EcovacsAction} from './ecovacs';
 import {ezvizLogin as ezvizLoginApi,ezvizLogout as ezvizLogoutApi,ezvizRefresh as ezvizRefreshApi,ezvizSendCode as ezvizSendCodeApi,ezvizSnapshot as ezvizSnapshotApi,listenEzvizChanged,type EzvizSnapshot} from './ezviz';
 import {xiaoyiSnapshot as xiaoyiSnapshotApi, xiaoyiRefresh as xiaoyiRefreshApi, xiaoyiLogin as xiaoyiLoginApi, xiaoyiLogout as xiaoyiLogoutApi, xiaoyiSendCode as xiaoyiSendCodeApi, xiaoyiQrStart as xiaoyiQrStartApi, xiaoyiQrPoll as xiaoyiQrPollApi, xiaoyiMediaUrl as xiaoyiMediaUrlApi, listenXiaoyiChanged, type XiaoyiSnapshot, isXiaoyiWallDid, xiaoyiWallCode, xiaoyiWallDevices} from './xiaoyi';
 import {hejiaqinSnapshot as hejiaqinSnapshotApi, hejiaqinRefresh as hejiaqinRefreshApi, hejiaqinLogin as hejiaqinLoginApi, hejiaqinPasswordLogin as hejiaqinPasswordLoginApi, hejiaqinLogout as hejiaqinLogoutApi, hejiaqinSendCode as hejiaqinSendCodeApi, listenHejiaqinChanged, type HejiaqinSnapshot, isHejiaqinWallDid, hejiaqinWallDid, hejiaqinWallCode, hejiaqinWallDevices} from './hejiaqin';
+import {unicomSnapshot as unicomSnapshotApi, unicomRefresh as unicomRefreshApi, unicomLogin as unicomLoginApi, unicomLogout as unicomLogoutApi, listenUnicomChanged, type UnicomSnapshot, unicomWallDid, unicomWallDevices} from './unicom';
 import {mideaLogin as mideaLoginApi,mideaLogout as mideaLogoutApi,mideaRefresh as mideaRefreshApi,mideaSet as mideaSetApi,mideaSnapshot as mideaSnapshotApi,listenMideaChanged,type MideaSnapshot} from './midea';
 import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
@@ -402,7 +403,8 @@ export class App {
       deviceName:did=>this.snapshot?.devices.find(device=>device.did===did)?.name
         ??this.sharedMap().get(did)?.device.name
         ??xiaoyiWallDevices(this.xiaoyi).find(device=>device.did===did)?.name
-        ??hejiaqinWallDevices(this.hejiaqin).find(device=>device.did===did)?.name??did.slice(-6),
+        ??hejiaqinWallDevices(this.hejiaqin).find(device=>device.did===did)?.name
+        ??unicomWallDevices(this.unicom).find(device=>device.did===did)?.name??did.slice(-6),
       addData:async kind=>{const snapshot=this.snapshot;if(!snapshot)return;await desktopWidgets.pinData(snapshot.homeId,snapshot.generation,kind);await this.refreshWidgetSupport();},
       addMonitor:async did=>{const snapshot=this.snapshot;if(!snapshot)return;await desktopWidgets.pinMonitor(snapshot.homeId,snapshot.generation,did);await this.refreshWidgetSupport();},
       removePin:async id=>{await desktopWidgets.unpin(id);await this.refreshWidgetSupport();},
@@ -674,7 +676,7 @@ export class App {
   private haierBusy=false;
   private haierError?:string;
   private thirdPartyDeviceId?:string;
-  private thirdPartyProvider?:'haier'|'midea'|'ezviz'|'xiaoyi'|'hejiaqin';
+  private thirdPartyProvider?:'haier'|'midea'|'ezviz'|'xiaoyi'|'hejiaqin'|'unicom';
   // 第三方智能 · 科沃斯 ECOVACS：云账号快照、登录与控制忙态。
   private ecovacs?:EcovacsSnapshot;
   private ecovacsLoading=false;
@@ -706,6 +708,10 @@ export class App {
   private hejiaqinBusy=false;
   private hejiaqinError?:string;
   private hejiaqinAutoRefreshing=false;
+  private unicom?:UnicomSnapshot;
+  private unicomLoading=false;
+  private unicomBusy=false;
+  private unicomError?:string;
   // 第三方智能 · 萤石/海康局域网摄像头。
   private lanCameras?:LanCameraSnapshot;
   private lanCameraLoading=false;
@@ -858,6 +864,7 @@ export class App {
         listenEzvizChanged(()=>{void this.loadEzviz(false);}),
         listenXiaoyiChanged(()=>{void this.loadXiaoyi(false);}),
         listenHejiaqinChanged(()=>{void this.loadHejiaqin(false);}),
+        listenUnicomChanged(()=>{void this.loadUnicom(false);}),
         listenLanCameraChanged(()=>{void this.loadLanCameras(false);}),
       ]);
       const cleanup=()=>{for(const result of registered)if(result.status==='fulfilled')result.value();};
@@ -1563,7 +1570,7 @@ export class App {
     // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
     const sharedCount=this.sharedMap().size;
     if(sharedCount)addRoomTab('@shared','共享设备');
-    addRoomTab('@third-party','第三方智能',()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;void this.loadHaier(true);void this.loadMidea(true);void this.loadEcovacs(true);void this.loadEzviz(true);void this.loadXiaoyi(true);void this.loadHejiaqin(true);void this.loadLanCameras(true);});
+    addRoomTab('@third-party','第三方智能',()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;void this.loadHaier(true);void this.loadMidea(true);void this.loadEcovacs(true);void this.loadEzviz(true);void this.loadXiaoyi(true);void this.loadHejiaqin(true);void this.loadUnicom(true);void this.loadLanCameras(true);});
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
@@ -1923,6 +1930,53 @@ export class App {
     finally{this.hejiaqinLoading=false;}
     if(force&&this.roomId==='@third-party'&&!this.hejiaqin&&!this.context)this.render();
   }
+  /** 第三方智能 · 联通看家：token_online 登录、退出、刷新与设备列表。 */
+  private async loadUnicom(force=false):Promise<void>{
+    if(!isTauri()||this.unicomLoading||this.disposed)return;
+    this.unicomLoading=true;
+    try{
+      const next=await unicomSnapshotApi();
+      const changed=JSON.stringify(next)!==JSON.stringify(this.unicom);
+      this.unicom=next;
+      if(next.error)this.unicomError=next.error;
+      if(changed){
+        this.patchDashboard();
+        if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
+      }
+    }catch{/* 联通看家账号读取失败不影响其他设备。 */}
+    finally{this.unicomLoading=false;}
+    if(force&&this.roomId==='@third-party'&&!this.unicom&&!this.context)this.render();
+  }
+  private async unicomLogin(tokenOnline:string):Promise<void>{
+    if(this.unicomBusy)return;
+    if(!tokenOnline||tokenOnline.length<16){this.unicomError='请粘贴完整的 token_online。';this.render();return;}
+    this.unicomBusy=true;this.unicomError=undefined;this.render();
+    try{
+      const next=await unicomLoginApi(tokenOnline);
+      this.unicom=next;
+      if(next.error)this.unicomError=next.error;
+      if(next.loggedIn)this.unicomError=undefined;
+      this.patchDashboard();
+    }catch(error){
+      this.unicomError=normalizeError(error).message;
+      try{this.unicom=await unicomSnapshotApi();}catch{/* 保留错误提示。 */}
+    }
+    finally{this.unicomBusy=false;this.render();}
+  }
+  private async unicomLogout():Promise<void>{
+    if(this.unicomBusy)return;
+    this.unicomBusy=true;this.render();
+    try{this.unicom=await unicomLogoutApi();this.unicomError=undefined;this.patchDashboard();}
+    catch(error){this.unicomError=normalizeError(error).message;}
+    finally{this.unicomBusy=false;this.render();}
+  }
+  private async unicomRefresh():Promise<void>{
+    if(this.unicomBusy)return;
+    this.unicomBusy=true;this.render();
+    try{const next=await unicomRefreshApi();this.unicom=next;if(next.error)this.unicomError=next.error;this.patchDashboard();}
+    catch(error){this.unicomError=normalizeError(error).message;}
+    finally{this.unicomBusy=false;this.render();}
+  }
   private async hejiaqinSendCode(phone:string):Promise<void>{
     if(this.hejiaqinBusy)return;
     if(!/^\d{11}$/.test(phone)){this.hejiaqinError='请输入正确的 11 位手机号。';this.render();return;}
@@ -2016,6 +2070,19 @@ export class App {
       openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='hejiaqin';this.render();},
       closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
       openLive:(id:string)=>this.openHejiaqinLive(id),
+    };
+  }
+  private openUnicomLive(id:string):void{
+    this.openMonitorLive(unicomWallDid(id));
+  }
+  private unicomHost(){
+    return {
+      snapshot:()=>this.unicom,loading:()=>this.unicomLoading,busy:()=>this.unicomBusy,error:()=>this.unicomError,
+      login:(tokenOnline:string)=>this.unicomLogin(tokenOnline),
+      logout:()=>this.unicomLogout(),refresh:()=>this.unicomRefresh(),
+      openDevice:(id:string)=>{this.thirdPartyDeviceId=id;this.thirdPartyProvider='unicom';this.render();},
+      closeDevice:()=>{this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.render();},
+      openLive:(id:string)=>this.openUnicomLive(id),
     };
   }
   /** 第三方智能 · 萤石/海康局域网摄像头：读取列表、添加、检测、删除与 ONVIF 发现。 */
@@ -2136,9 +2203,10 @@ export class App {
       if(this.thirdPartyProvider==='ezviz')return ezvizDevicePage(this.ezvizHost(),this.thirdPartyDeviceId);
       if(this.thirdPartyProvider==='xiaoyi')return xiaoyiDevicePage(this.xiaoyiHost(),this.thirdPartyDeviceId);
       if(this.thirdPartyProvider==='hejiaqin')return hejiaqinDevicePage(this.hejiaqinHost(),this.thirdPartyDeviceId);
+      if(this.thirdPartyProvider==='unicom')return unicomDevicePage(this.unicomHost(),this.thirdPartyDeviceId);
       return thirdPartyDevicePage(this.thirdPartyHost(),this.thirdPartyDeviceId);
     }
-    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.ecovacsHost(),this.xiaoyiHost(),this.hejiaqinHost());
+    return thirdPartyRoom(this.thirdPartyHost(),this.mideaHost(),this.ezvizHost(),this.lanCameraHost(),this.ecovacsHost(),this.xiaoyiHost(),this.hejiaqinHost(),this.unicomHost());
   }
   private renderAccount(): HTMLElement {
     const box = element('section', 'account-dialog'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '小米账号');

@@ -3,6 +3,7 @@ import type {MideaControl, MideaDevice, MideaSnapshot} from '../midea';
 import type {EzvizSnapshot} from '../ezviz';
 import type {XiaoyiSnapshot} from '../xiaoyi';
 import type {HejiaqinSnapshot} from '../hejiaqin';
+import type {UnicomSnapshot} from '../unicom';
 import type {DiscoveredCamera, LanCameraSnapshot} from '../lan-camera';
 import type {EcovacsSnapshot, EcovacsAction} from '../ecovacs';
 import {element} from './dom';
@@ -93,6 +94,19 @@ export interface XiaoyiHost {
   fetchMedia: (deviceId: string, quality?: string) => Promise<void>;
 }
 
+export interface UnicomHost {
+  snapshot: () => UnicomSnapshot | undefined;
+  loading: () => boolean;
+  busy: () => boolean;
+  error: () => string | undefined;
+  login: (tokenOnline: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  openDevice: (id: string) => void;
+  closeDevice: () => void;
+  openLive: (id: string) => void;
+}
+
 export interface HejiaqinHost {
   snapshot: () => HejiaqinSnapshot | undefined;
   loading: () => boolean;
@@ -157,9 +171,9 @@ function mideaSummary(device: MideaDevice): string {
 }
 
 /** 「第三方智能」房间页：海尔智家 + 美的美居 + 萤石云（放在房间栏末尾，和共享设备并列）。 */
-export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, ecovacs?: EcovacsHost, xiaoyi?: XiaoyiHost, hejiaqin?: HejiaqinHost): HTMLElement {
+export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: EzvizHost, lanCamera?: LanCameraHost, ecovacs?: EcovacsHost, xiaoyi?: XiaoyiHost, hejiaqin?: HejiaqinHost, unicom?: UnicomHost): HTMLElement {
   const room = element('section', 'third-party-room');
-  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(xiaoyi ? ['小翼管家 / 天翼看家'] : []), ...(hejiaqin ? ['和家亲 / 移动爱家'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
+  const brands = ['海尔智家', ...(midea ? ['美的美居'] : []), ...(ezviz ? ['萤石 EZVIZ'] : []), ...(xiaoyi ? ['小翼管家 / 天翼看家'] : []), ...(hejiaqin ? ['和家亲 / 移动爱家'] : []), ...(unicom ? ['联通看家'] : []), ...(lanCamera ? ['萤石/海康局域网摄像头'] : []), ...(ecovacs ? ['科沃斯扫地机器人'] : [])].join('、');
   room.append(
     element('header', 'third-party-heading',
       element('div', 'third-party-heading-text',
@@ -171,6 +185,7 @@ export function thirdPartyRoom(host: ThirdPartyHost, midea?: MideaHost, ezviz?: 
   if (ezviz) room.append(ezvizSection(ezviz));
   if (xiaoyi) room.append(xiaoyiSection(xiaoyi));
   if (hejiaqin) room.append(hejiaqinSection(hejiaqin));
+  if (unicom) room.append(unicomSection(unicom));
   if (lanCamera) room.append(lanCameraSection(lanCamera));
   if (ecovacs) room.append(ecovacsSection(ecovacs));
   return room;
@@ -820,6 +835,85 @@ function hejiaqinLoginForm(host: HejiaqinHost, state: HejiaqinSnapshot, failure?
   return fold;
 }
 
+let unicomLoginOpen = true;
+let unicomTokenDraft = '';
+
+/** 联通看家没有账号密码登录：官方链路要的是联通 App 的 token_online，只能粘贴。 */
+function unicomLoginForm(host: UnicomHost, failure?: string): HTMLElement {
+  const panel = element('div', 'third-party-login unicom-login');
+  const form = element('form', 'unicom-login-form');
+  const input = element('textarea', 'third-party-input unicom-token') as HTMLTextAreaElement;
+  input.rows = 3;
+  input.placeholder = '在这里粘贴 token_online';
+  input.value = unicomTokenDraft;
+  input.spellcheck = false;
+  const submit = element('button', 'button button-primary', '登录联通看家') as HTMLButtonElement;
+  submit.type = 'submit';
+  submit.disabled = host.busy() || unicomTokenDraft.length < 16;
+  input.addEventListener('input', () => {
+    unicomTokenDraft = input.value.trim();
+    submit.disabled = host.busy() || unicomTokenDraft.length < 16;
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    void host.login(unicomTokenDraft);
+  });
+  form.append(
+    element('label', 'third-party-field', element('span', '', '联通 App 的 token_online'), input),
+    element('p', 'third-party-hint', '联通看家直接用联通 App 的登录态：在手机上打开「联通智家 → 看家」（或 we.wo.cn 网页版），用抓包工具/开发者工具找到 loginxhm.10010.com/mobileService/onLine.htm 的请求体，把里的 token_online 整段粘到这里。这个值长期有效，只保存在本机。'),
+    element('div', 'unicom-login-actions', submit),
+  );
+  if (failure) form.append(element('p', 'third-party-error', failure));
+  panel.append(
+    element('div', 'unicom-login-head',
+      element('span', 'third-party-brand-dot is-unicom'),
+      element('strong', '', '联通看家'),
+      element('span', 'unicom-login-note', '粘贴 token_online 即可接入')),
+    form,
+  );
+  panel.hidden = !unicomLoginOpen;
+  return panel;
+}
+
+function unicomSection(host: UnicomHost): HTMLElement {
+  const section = element('section', 'third-party-provider third-party-unicom brand-unicom');
+  const snapshot = host.snapshot();
+  if (!snapshot && host.loading()) {
+    section.append(element('p', 'third-party-loading', '正在读取联通看家设备…'));
+    return section;
+  }
+  const state = snapshot ?? {loggedIn: false, mobile: null, loading: false, error: null, devices: []};
+  const failure = host.error() ?? state.error ?? undefined;
+  if (!state.loggedIn) {
+    section.append(unicomLoginForm(host, failure));
+    return section;
+  }
+  const gateway = element('span', `third-party-gateway${state.devices.length ? ' is-online' : ''}`,
+    state.devices.length ? `已连接联通看家云 · ${state.devices.filter(device => device.online).length}/${state.devices.length} 在线` : '联通看家云连接未建立');
+  section.append(providerToolbar(`联通看家 · ${state.mobile ?? '已登录'}`, gateway, host.busy() || state.loading, () => { void host.refresh(); }, () => { void host.logout(); }));
+  if (failure) section.append(element('p', 'third-party-error', failure));
+  if (!state.devices.length) {
+    const relogin = !!failure && /失效|认证|重新登录/.test(failure);
+    if (!failure) section.append(element('p', 'third-party-empty', host.loading() || state.loading ? '正在读取联通看家设备…' : '联通看家账号下暂无摄像头。'));
+    if (relogin) {
+      const again = element('button', 'third-party-relogin', '重新登录');
+      again.type = 'button';
+      again.addEventListener('click', () => { unicomLoginOpen = true; void host.logout(); });
+      section.append(again);
+    }
+    return section;
+  }
+  const grid = element('div', 'third-party-grid');
+  for (const device of state.devices) {
+    const top = element('span', 'third-party-card-top', element('strong', 'third-party-card-name', device.name), onlineBadge(device.online));
+    const summary = ['联通看家摄像头', device.channel ? `通道 ${device.channel}` : '', device.ptz ? '支持云台' : ''].filter(Boolean).join(' · ');
+    grid.append(cardShell(device, top, device.model || '联通看家摄像头', summary, false, () => host.openDevice(device.id)));
+  }
+  section.append(grid);
+  return section;
+}
+
 function hejiaqinSection(host: HejiaqinHost): HTMLElement {
   const section = element('section', 'third-party-provider third-party-hejiaqin brand-hejiaqin');
   const snapshot = host.snapshot();
@@ -860,6 +954,49 @@ function hejiaqinSection(host: HejiaqinHost): HTMLElement {
 }
 
 /** 和家亲摄像头详情：设备信息与直接进入九宫格实时画面的入口。 */
+/** 联通看家摄像头详情：设备信息与直接进入九宫格实时画面的入口。 */
+export function unicomDevicePage(host: UnicomHost, deviceId: string): HTMLElement {
+  const page = element('section', 'third-party-device-page');
+  const snapshot = host.snapshot();
+  const device = snapshot?.devices.find(item => item.id === deviceId);
+  const back = element('button', 'third-party-back', '返回第三方智能'); back.type = 'button';
+  back.addEventListener('click', () => host.closeDevice());
+  if (!device) {
+    page.append(back, element('p', 'third-party-empty', '没有找到这台联通看家摄像头，可能已被移除。'));
+    return page;
+  }
+  page.append(
+    element('header', 'third-party-device-head',
+      back,
+      element('div', 'third-party-device-title', element('h2', '', device.name), onlineBadge(device.online), element('span', 'third-party-device-model', device.model || '联通看家摄像头'))),
+  );
+  const failure = host.error() ?? snapshot?.error ?? undefined;
+  if (failure) page.append(element('p', 'third-party-error', failure));
+  const rows: [string, string][] = [
+    ['类型', '联通看家摄像头'],
+    ['型号', device.model || '--'],
+    ['设备编号', device.id],
+    ['通道', device.channel || '--'],
+    ['云台', device.ptz ? '支持' : '按实时画面为准'],
+    ['在线状态', device.online ? '在线' : '离线'],
+    ['接入方式', '联通看家云账号'],
+  ];
+  const info = element('div', 'third-party-section');
+  info.append(element('h3', '', '设备信息'));
+  for (const [label, value] of rows) {
+    info.append(element('div', 'third-party-attr third-party-reading', element('span', 'third-party-attr-label', label), element('span', 'third-party-attr-value', value)));
+  }
+  page.append(info);
+  const live = element('button', 'button button-primary unicom-live', '查看实时画面'); live.type = 'button';
+  live.disabled = !device.online;
+  live.addEventListener('click', () => host.openLive(device.id));
+  const player = element('div', 'third-party-section');
+  player.append(element('h3', '', '实时画面'), live);
+  if (!device.online) player.append(element('p', 'third-party-hint', '摄像头当前离线，先检查联通看家里的设备状态。'));
+  page.append(player);
+  return page;
+}
+
 export function hejiaqinDevicePage(host: HejiaqinHost, deviceId: string): HTMLElement {
   const page = element('section', 'third-party-device-page');
   const snapshot = host.snapshot();

@@ -207,6 +207,7 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 
 .third-party-brand-dot.is-xiaoyi { background:linear-gradient(135deg,#0052d9,#38a3ff); }
 .third-party-brand-dot.is-hejiaqin { background:linear-gradient(135deg,#0085d0,#31c4ff); }
+.third-party-brand-dot.is-unicom { background:linear-gradient(135deg,#d10a2b,#ff5a67); }
 .xiaoyi-login { gap:8px; }
 .xiaoyi-login[hidden], .xiaoyi-login-pane[hidden], .xiaoyi-sms-form[hidden] { display:none; }
 .xiaoyi-login-tabs { display:flex; gap:6px; }
@@ -227,6 +228,7 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .third-party-provider.brand-ezviz { --tp-brand:#e2761b; }
 .third-party-provider.brand-xiaoyi { --tp-brand:#0089ad; }
 .third-party-provider.brand-hejiaqin { --tp-brand:#5b53e0; }
+.third-party-provider.brand-unicom { --tp-brand:#c8102e; }
 .third-party-provider.brand-lan-camera { --tp-brand:#6f7f91; }
 .third-party-provider.brand-ecovacs { --tp-brand:#8a5a2b; }
 
@@ -235,6 +237,7 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 :root[data-theme="dark"] .third-party-provider.brand-ezviz { --tp-brand:#ffa94d; }
 :root[data-theme="dark"] .third-party-provider.brand-xiaoyi { --tp-brand:#45c8e6; }
 :root[data-theme="dark"] .third-party-provider.brand-hejiaqin { --tp-brand:#8f8bff; }
+:root[data-theme="dark"] .third-party-provider.brand-unicom { --tp-brand:#ff6f7b; }
 :root[data-theme="dark"] .third-party-provider.brand-lan-camera { --tp-brand:#9fb0c4; }
 :root[data-theme="dark"] .third-party-provider.brand-ecovacs { --tp-brand:#d09a5f; }
 
@@ -249,3 +252,14 @@ button.third-party-tile:active:not(:disabled) { transform:scale(.98); }
 .third-party-provider .third-party-brand-dot.is-ezviz { background:#e2761b; }
 :root[data-theme="dark"] .third-party-provider .third-party-brand-dot.is-ezviz { background:#ffa94d; }
 
+
+/* 联通看家：登录表单只需粘 token，输入框按多行等宽显示 */
+.unicom-login { gap:8px; }
+.unicom-login[hidden] { display:none; }
+.unicom-login-head { display:flex; align-items:center; gap:8px; font-size:13px; }
+.unicom-login-note { margin-left:auto; font-size:11.5px; color:var(--text-muted,#999); }
+.unicom-login-form { display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
+.unicom-login-form .third-party-field { width:100%; }
+.unicom-token { width:100%; height:auto; min-height:78px; padding:8px 12px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.55; }
+.unicom-login-actions { display:flex; gap:8px; }
+.unicom-live { align-self:flex-start; }
