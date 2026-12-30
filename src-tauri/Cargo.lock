@@ -2639,6 +2639,7 @@ dependencies = [
  "md-5",
  "minisign-verify",
  "ndk-context",
+ "num-bigint",
  "rand 0.8.8",
  "reqwest 0.12.28",
  "ring",

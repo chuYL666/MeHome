@@ -2,6 +2,7 @@ package io.mijiadesktop.monitor
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -139,9 +140,28 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
-    // 页面可能晚于 insets 回调加载完成，恢复前台时补注入几次。
+    // 页面可能晚于 insets / 主题回调加载完成，恢复前台时补注入几次。
     window.decorView.postDelayed({ applyInsetsScript() }, 300)
     window.decorView.postDelayed({ applyInsetsScript() }, 1200)
+    window.decorView.postDelayed({ pushTheme() }, 350)
+    window.decorView.postDelayed({ pushTheme() }, 1300)
+  }
+
+  /// WebView 的 prefers-color-scheme 在部分系统 WebView 上不跟随系统夜间模式，
+  /// 这里由原生把系统深浅色直接写进页面，前端据此落 data-theme。
+  private fun pushTheme() {
+    val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+      Configuration.UI_MODE_NIGHT_YES
+    val web = runCatching { findWebView(window.decorView) }.getOrNull() ?: return
+    val theme = if (night) "dark" else "light"
+    val script = "(function(){window.__miHomeSystemDark=$night;" +
+      "var d=document.documentElement;if(d)d.setAttribute('data-theme','$theme');})()"
+    runOnUiThread { web.evaluateJavascript(script, null) }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    pushTheme()
   }
 
   private fun bootLog(text: String) {
@@ -215,6 +235,48 @@ class MainActivity : TauriActivity() {
       val activity = current ?: return
       val audioManager = activity.getSystemService(AudioManager::class.java) ?: return
       audioManager.mode = if (enabled) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
+    }
+
+    /// Rust 侧要一个能写、又能被系统分享面板读到的录像目录。
+    /// getExternalFilesDir 不需要任何存储权限，文件管理器也能在
+    /// Android/data/io.mijiadesktop.monitor/files/Movies 下找到。
+    @JvmStatic
+    fun mediaDir(): String {
+      val activity = current ?: return ""
+      val base = activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
+        ?: activity.filesDir
+      val directory = File(base, "MeHome")
+      directory.mkdirs()
+      return directory.absolutePath
+    }
+
+    /// 把录好的 mp4 交给系统分享面板：存相册、发微信、传别的设备都行。
+    @JvmStatic
+    fun shareFile(path: String): Boolean {
+      val activity = current ?: return false
+      activity.runOnUiThread {
+        try {
+          val file = File(path)
+          if (!file.exists()) {
+            Toast.makeText(activity, "录像文件不存在", Toast.LENGTH_LONG).show()
+            return@runOnUiThread
+          }
+          val uri = FileProvider.getUriForFile(
+            activity,
+            "${activity.packageName}.fileprovider",
+            file,
+          )
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          activity.startActivity(Intent.createChooser(intent, "保存或分享录像"))
+        } catch (error: Exception) {
+          Toast.makeText(activity, "分享失败：${error.message}", Toast.LENGTH_LONG).show()
+        }
+      }
+      return true
     }
 
     /// Rust 下载完 APK 后通过 JNI 调这里，拉起系统安装器。

@@ -60,6 +60,8 @@ pub struct MobileState {
     native_hevc: AtomicBool,
     /// 看板清单短缓存：刚拉过的家庭清单直接复用，省掉进看板时重复拉设备表。
     overview: Mutex<HashMap<String, (std::time::Instant, OverviewView)>>,
+    /// 录下来的文件登记表：录制结束时把路径登记进来，前端拿 file 名去分享。
+    exports: Arc<crate::camera::saved_media::Exports>,
 }
 
 impl MobileState {
@@ -71,6 +73,7 @@ impl MobileState {
             specs: Arc::new(SpecRepository::new()?),
             native_hevc: AtomicBool::new(false),
             overview: Mutex::new(HashMap::new()),
+            exports: Arc::new(crate::camera::saved_media::Exports::default()),
         })
     }
     async fn stored_credentials(&self) -> Result<Option<auth::Credentials>> {
@@ -476,6 +479,73 @@ async fn mobile_playback(
         )
         .await
         .map(|_| ())
+}
+
+/// 开始/结束录像。回放下载和实时录像共用这条「码流旁路录制」通道：
+/// 直接把摄像头码流 remux 成 mp4 落盘，不重新编码，画质无损也不占用解码资源。
+#[tauri::command]
+async fn mobile_record(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    generation: u64,
+    id: String,
+    did: String,
+    enabled: bool,
+    width: Option<u32>,
+    height: Option<u32>,
+    lens_id: Option<u8>,
+    at_timestamp: Option<u64>,
+) -> Result<Option<crate::camera::saved_media::SavedMedia>> {
+    let recording = if enabled {
+        let path = crate::media_storage::destination(crate::camera::saved_media::Kind::Recording)?;
+        Some(crate::camera::media_control::RecordSettings {
+            path,
+            home: home_id.clone(),
+            generation,
+            did: did.clone(),
+            exports: state.exports.clone(),
+        })
+    } else {
+        None
+    };
+    let reply = state
+        .registry
+        .command_ext(
+            &home_id,
+            generation,
+            &id,
+            &did,
+            crate::camera::media_control::Operation::Record {
+                enabled,
+                width,
+                height,
+                lens_id,
+                at_timestamp,
+                media_generation: None,
+            },
+            recording,
+        )
+        .await?;
+    Ok(reply.file)
+}
+
+/// 把录好的文件交给系统分享面板：用户可以存进相册、发到微信或传到别的设备。
+#[tauri::command]
+async fn mobile_share_recording(file_name: String) -> Result<()> {
+    let name = file_name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err(AppError::invalid("录像文件名无效。"));
+    }
+    let directory = crate::media_storage::get()?.recording_directory;
+    let path = std::path::PathBuf::from(directory).join(name);
+    if !path.is_file() {
+        return Err(AppError::invalid("录像文件不存在，请重新下载。"));
+    }
+    #[cfg(target_os = "android")]
+    share_file(path.to_string_lossy().as_ref())?;
+    #[cfg(not(target_os = "android"))]
+    let _ = path;
+    Ok(())
 }
 
 /// 从回放切回实时画面。
@@ -1703,23 +1773,23 @@ fn feed_native_rows(rows: &[Row]) {
 fn feed_native_rows(_rows: &[Row]) {}
 
 #[cfg(target_os = "android")]
-fn native_call<F>(stage: &str, call: F) -> Result<()>
+fn with_main_class<F, T>(kind: &'static str, stage: &str, call: F) -> Result<T>
 where
-    F: FnOnce(&mut jni::JNIEnv, &jni::objects::JClass) -> Result<()>,
+    F: FnOnce(&mut jni::JNIEnv, &jni::objects::JClass) -> Result<T>,
 {
     use jni::objects::{JObject, JValue};
     let context = ndk_context::android_context();
     let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }
-        .map_err(|_| AppError::new("nativeVideo", format!("{stage}：取 JavaVM"), true))?;
+        .map_err(|_| AppError::new(kind, format!("{stage}：取 JavaVM"), true))?;
     let mut env = vm
         .attach_current_thread()
-        .map_err(|_| AppError::new("nativeVideo", format!("{stage}：挂载线程"), true))?;
-    let fail = |env: &mut jni::JNIEnv, stage: &str| {
+        .map_err(|_| AppError::new(kind, format!("{stage}：挂载线程"), true))?;
+    let fail = |env: &mut jni::JNIEnv, step: &str| {
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
         }
         let _ = env.exception_clear();
-        AppError::new("nativeVideo", format!("{stage}失败"), true)
+        AppError::new(kind, format!("{step}失败"), true)
     };
     let app = unsafe { JObject::from_raw(context.context().cast()) };
     let loader = env
@@ -1739,8 +1809,55 @@ where
         .and_then(|value| value.l())
         .map_err(|_| fail(&mut env, "加载 MainActivity"))?;
     let class = unsafe { jni::objects::JClass::from_raw(class.as_raw()) };
-    call(&mut env, &class).map_err(|_| fail(&mut env, stage))?;
-    Ok(())
+    call(&mut env, &class).map_err(|_| fail(&mut env, stage))
+}
+
+#[cfg(target_os = "android")]
+fn native_call<F>(stage: &str, call: F) -> Result<()>
+where
+    F: FnOnce(&mut jni::JNIEnv, &jni::objects::JClass) -> Result<()>,
+{
+    with_main_class("nativeVideo", stage, call)
+}
+
+/// 录像保存根目录：Kotlin 的 getExternalFilesDir(Movies)/MeHome。
+#[cfg(target_os = "android")]
+fn android_media_dir() -> Option<String> {
+    use jni::objects::JString;
+    with_main_class("mediaStorage", "取录像目录", |env, class| {
+        let value = env
+            .call_static_method(class, "mediaDir", "()Ljava/lang/String;", &[])
+            .map_err(|_| AppError::new("mediaStorage", "取录像目录失败", true))?;
+        let object = value
+            .l()
+            .map_err(|_| AppError::new("mediaStorage", "取录像目录失败", true))?;
+        let text: String = env
+            .get_string(&JString::from(object))
+            .map_err(|_| AppError::new("mediaStorage", "取录像目录失败", true))?
+            .into();
+        Ok(text)
+    })
+    .ok()
+    .filter(|text| !text.is_empty())
+}
+
+/// 交给系统分享面板，用户可存相册或发给别人。
+#[cfg(target_os = "android")]
+fn share_file(path: &str) -> Result<()> {
+    use jni::objects::{JObject, JValue};
+    with_main_class("mediaStorage", "分享录像", |env, class| {
+        let path = env
+            .new_string(path)
+            .map_err(|_| AppError::new("mediaStorage", "分享录像失败", true))?;
+        env.call_static_method(
+            class,
+            "shareFile",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&JObject::from(path))],
+        )
+        .map(|_| ())
+        .map_err(|_| AppError::new("mediaStorage", "分享录像失败", true))
+    })
 }
 
 #[cfg(target_os = "android")]
@@ -2011,6 +2128,7 @@ pub fn run() {
                 crate::hejiaqin::set_data_dir(dir.clone());
                 #[cfg(target_os = "android")]
                 {
+                    crate::platform_paths::set_local_data_dir(dir.clone());
                     crate::secret_store::install(dir);
                 }
                 #[cfg(not(target_os = "android"))]
@@ -2021,13 +2139,21 @@ pub fn run() {
             crate::haier::install(&app.handle());
             crate::xiaoyi::install(&app.handle());
             crate::hejiaqin::install(&app.handle());
+            crate::ezviz::install(&app.handle());
             let restore_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 crate::xiaoyi::restore_session(&restore_handle).await;
                 crate::hejiaqin::restore_session(&restore_handle).await;
+                crate::ezviz::restore_session(&restore_handle).await;
             });
             #[cfg(target_os = "android")]
-            boot_log("[RUST] setup 完成");
+            {
+                // 截图与录像落在应用外部目录，系统分享面板读得到。
+                if let Some(directory) = android_media_dir() {
+                    crate::platform_paths::set_media_root(std::path::PathBuf::from(directory));
+                }
+                boot_log("[RUST] setup 完成");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2054,6 +2180,13 @@ pub fn run() {
             mobile_monitor_ptz,
             mobile_recordings,
             mobile_playback,
+            mobile_record,
+            mobile_share_recording,
+            crate::ezviz::ezviz_snapshot,
+            crate::ezviz::ezviz_login,
+            crate::ezviz::ezviz_send_code,
+            crate::ezviz::ezviz_logout,
+            crate::ezviz::ezviz_refresh,
             mobile_live,
             mobile_monitor_talk,
             mobile_monitor_mic,

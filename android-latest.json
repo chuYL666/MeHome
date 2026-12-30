@@ -1,10 +1,10 @@
 {
-  "version": "1.3.48",
-  "notes": "第三方页合并海尔智家热水器（原来独立的「热水器」页取消，登录与开关机都在第三方卡里）；数据看板新增「电网」卡片，支持南方电网短信登录与国家电网账号登录，直接看余额、本月与最近一天用电。",
-  "assetName": "mijia-android-1.3.48-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
-  "size": 14972056,
-  "sha256": "d787876bac916c10f1f10e72742e0306206addb869ceb0bc8f8bc0cbb7125172"
+  "version": "1.3.49",
+  "notes": "存储卡回放支持下载整段录像（直接保存原始码流，不重新编码，可分享到相册/微信）并为片段生成封面预览；九宫格支持翻页（4 路档位下多出来的摄像头可左右滑动或点箭头翻页）；单独打开摄像头后支持双指缩放与拖动；第三方智能新增萤石 EZVIZ 账号接入；深浅色跟随手机系统。",
+  "assetName": "mijia-android-1.3.49-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
+  "size": 15279752,
+  "sha256": "13566cb1d7761b38c6d8fded1ac3cab6b37b776d770872da4bed772365015318"
 }

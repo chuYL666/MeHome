@@ -575,6 +575,20 @@ impl Registry {
         did: &str,
         operation: camera::media_control::Operation,
     ) -> Result<camera::media_control::Reply> {
+        self.command_ext(home, generation, id, did, operation, None)
+            .await
+    }
+
+    /// 与 `command` 相同，但允许带上录像落盘设置（录制/下载回放需要）。
+    pub async fn command_ext(
+        &self,
+        home: &str,
+        generation: u64,
+        id: &str,
+        did: &str,
+        operation: camera::media_control::Operation,
+        recording: Option<camera::media_control::RecordSettings>,
+    ) -> Result<camera::media_control::Reply> {
         let group = self.group(home, generation, id)?;
         let (stream, session) = {
             let mut entries = group.entries.lock().map_err(|_| AppError::stale())?;
@@ -583,7 +597,7 @@ impl Registry {
             (entry.stream.clone(), session)
         };
         stream
-            .command(home, generation, did, &session, operation, None)
+            .command(home, generation, did, &session, operation, recording)
             .await
     }
 

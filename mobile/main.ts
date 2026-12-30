@@ -42,6 +42,30 @@ mpegts.LoggingControl.applyConfig({
 });
 
 const el = (id) => document.getElementById(id);
+
+/* ---------- 深浅色：跟随手机系统（原生会注入 __miHomeSystemDark 兜底） ---------- */
+const themeRedrawHooks = new Set();
+function systemPrefersDark() {
+  if (typeof window.__miHomeSystemDark === 'boolean') return window.__miHomeSystemDark;
+  try {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  } catch {
+    return false;
+  }
+}
+function applyTheme() {
+  const dark = systemPrefersDark();
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  window.__miHomeTheme = dark ? 'dark' : 'light';
+  for (const hook of [...themeRedrawHooks]) {
+    try { hook(); } catch { /* 单个重绘失败不影响主题切换 */ }
+  }
+}
+applyTheme();
+try {
+  const query = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+  if (query && query.addEventListener) query.addEventListener('change', () => applyTheme());
+} catch { /* 不支持媒体查询监听时靠原生注入触发 */ }
 const screens = {
   boot: el('boot'),
   login: el('login'),
@@ -201,7 +225,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 // 回放片段封面：只有用户在回放页真的播过某一段，才会从 <video> 上抓一帧存下来。
-// 存 localStorage 是为了下次打开回放页还能看到上次的封面；上限 80 张，超了丢最旧的。
+// 存 localStorage 是为了下次打开回放页还能看到上次的封面；上限 240 张，超了丢最旧的。
 const THUMB_STORE_KEY = 'mijia.mobile.clip-thumbs.v1';
 const thumbStore = new Map();
 try {
@@ -217,7 +241,7 @@ function thumbKey(did, lens, start) {
 }
 function rememberThumb(key, url) {
   thumbStore.set(key, url);
-  while (thumbStore.size > 80) thumbStore.delete(thumbStore.keys().next().value);
+  while (thumbStore.size > 240) thumbStore.delete(thumbStore.keys().next().value);
   try {
     localStorage.setItem(THUMB_STORE_KEY, JSON.stringify(Object.fromEntries(thumbStore)));
   } catch {
@@ -253,6 +277,8 @@ function clipRange(clip) {
   const to = new Date((clip.start + Math.max(1, clip.duration || 60)) * 1000);
   return `${pad2(from.getHours())}:${pad2(from.getMinutes())}-${pad2(to.getHours())}:${pad2(to.getMinutes())}`;
 }
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class Tile {
   constructor(device, lens) {    this.device = device;
@@ -290,6 +316,21 @@ class Tile {
     this.clipDays = [];
     this.clipList = [];
     this.clipThumbBusy = false;
+    // 回放：当前正在播的那一段，以及「下载」流程的状态。
+    this.activeClip = undefined;
+    this.downloading = false;
+    this.downloadProgress = 0;
+    this.downloadSaved = '';
+    this.downloadNode = undefined;
+    // 批量生成封面时临时放开播放器重建预算，否则连切 5 段就会被判成「画面反复中断」。
+    this.thumbBurst = false;
+    this.thumbBusy = false;
+    this.gridEntries = [];
+    this.toolsNode = undefined;
+    this.toolInfoNode = undefined;
+    this.previewNode = undefined;
+    this.recordHook = undefined;
+    this.shareHook = undefined;
     this.fullNode = undefined;
     this.playbackRebuildTimer = 0;
     this.waitingKeyframe = true;
@@ -321,6 +362,17 @@ class Tile {
     // 盖在 WebView 之上的 TextureView，压在上面的 HTML 按钮会被它吞掉。
     this.theaterFill = 'contain';
     this.theaterHidden = false;
+    // 放大页 / 全屏的画面缩放（双指捏合、拖动平移、顶栏倍数键循环）。
+    this.zoom = 1;
+    this.zoomX = 0;
+    this.zoomY = 0;
+    this.pinchStart = 0;
+    this.pinchBase = 1;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
+    this.dragBaseX = 0;
+    this.dragBaseY = 0;
+    this.gestureMoved = false;
 
     const root = document.createElement('div');
     root.className = 'tile';
@@ -401,9 +453,19 @@ class Tile {
       event.stopPropagation();
       this.toggleTheaterFill();
     });
-    bar.append(exit, label, fillToggle);
+    const zoomBtn = document.createElement('button');
+    zoomBtn.type = 'button';
+    zoomBtn.className = 'theater-zoom';
+    zoomBtn.setAttribute('aria-label', '缩放画面');
+    zoomBtn.textContent = '1×';
+    zoomBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.cycleZoom();
+    });
+    bar.append(exit, label, zoomBtn, fillToggle);
     this.exitNode = exit;
     this.fillNode = fillToggle;
+    this.zoomNode = zoomBtn;
     this.vuNode = vu;
     this.vuText = vuText;
     this.vuBar = vuBar;
@@ -552,6 +614,63 @@ class Tile {
     this.stateTextNode = stateText;
     this.retryNode = retry;
     this.attachVideoEvents();
+    // 捏合/拖动过的手势不要再当成「点一下」（否则一拖就退出放大页）。
+    root.addEventListener('click', (event) => {
+      if (!this.gestureMoved) return;
+      this.gestureMoved = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }, true);
+
+    const distance = (touches) => Math.hypot(
+      touches[0].clientX - touches[1].clientX,
+      touches[0].clientY - touches[1].clientY,
+    );
+    const zoomable = () => root.classList.contains('expanded') || root.classList.contains('theater');
+    video.addEventListener('touchstart', (event) => {
+      if (!zoomable()) return;
+      if (event.touches.length === 2) {
+        this.pinchStart = distance(event.touches);
+        this.pinchBase = this.zoom;
+        this.gestureMoved = true;
+        return;
+      }
+      if (event.touches.length === 1 && this.zoom > 1.02) {
+        this.dragStartX = event.touches[0].clientX;
+        this.dragStartY = event.touches[0].clientY;
+        this.dragBaseX = this.zoomX;
+        this.dragBaseY = this.zoomY;
+        this.gestureMoved = true;
+      }
+    }, { passive: true });
+    video.addEventListener('touchmove', (event) => {
+      if (!zoomable()) return;
+      if (event.touches.length === 2 && this.pinchStart > 0) {
+        const ratio = distance(event.touches) / this.pinchStart;
+        this.zoom = Math.min(4, Math.max(1, this.pinchBase * ratio));
+        this.clampPan();
+        this.applyZoom();
+        event.preventDefault();
+        return;
+      }
+      if (event.touches.length === 1 && this.zoom > 1.02) {
+        this.zoomX = this.dragBaseX + (event.touches[0].clientX - this.dragStartX);
+        this.zoomY = this.dragBaseY + (event.touches[0].clientY - this.dragStartY);
+        this.clampPan();
+        this.applyZoom();
+        event.preventDefault();
+      }
+    }, { passive: false });
+    const endGesture = () => {
+      this.pinchStart = 0;
+      this.dragStartX = 0;
+      this.dragStartY = 0;
+      if (this.zoom < 1.05 && !this.zoomX && !this.zoomY) this.resetZoom();
+      window.setTimeout(() => { this.gestureMoved = false; }, 60);
+    };
+    video.addEventListener('touchend', endGesture);
+    video.addEventListener('touchcancel', endGesture);
+
     // 横竖屏切换、系统 UI 变化后画面区尺寸会变，全屏时原生层要跟着重贴。
     window.addEventListener('resize', () => this.reflowTheater());
     window.addEventListener('orientationchange', () => this.reflowTheater());
@@ -755,7 +874,7 @@ class Tile {
     if (!force && now - (this.lastRebuildAt || 0) < 900) return;
     if (!force) {
       this.rebuildTimes = this.rebuildTimes.filter((at) => now - at < 60000);
-      if (this.rebuildTimes.length >= 5) {
+      if (!this.thumbBurst && this.rebuildTimes.length >= 5) {
         this.feedSuspended = true;
         this.showRetry('画面反复中断，请点重试');
         return;
@@ -990,6 +1109,7 @@ class Tile {
     if (!this.padNode) return;
     const open = this.root.classList.contains('expanded');
     const theater = this.root.classList.contains('theater');
+    if (!open && !theater && (this.zoom || 1) > 1.001) this.resetZoom();
     this.padNode.classList.toggle('hidden', !open || theater || !this.ptzSupported || !this.ptzOpen);
     if (this.ptzNode) this.ptzNode.classList.toggle('hidden', !this.ptzSupported);
     if (this.actsNode) this.actsNode.classList.toggle('hidden', !open);
@@ -1021,6 +1141,11 @@ class Tile {
     if (!this.playbackHook || !this.liveHook) return;
     if (this.playbackMode) {
       this.playbackMode = false;
+      if (this.downloading) await this.stopDownload();
+      this.activeClip = undefined;
+      this.downloadSaved = '';
+      this.paintDownload();
+      this.paintTools();
       this.setRecLabel('回放', '查看存储卡录像');
       this.recNode?.classList.remove('on');
       this.clipsNode.classList.add('hidden');
@@ -1119,7 +1244,21 @@ class Tile {
     });
     this.clipSoundNode = clipSound;
     this.paintClipSound(clipSound);
-    head.append(back, title, clipSound);
+    // 下载：参照桌面端的回放下载，直接把这一段码流存成 mp4。
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'pb-download';
+    download.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v9"/><path d="M8.1 10.1L12 14l3.9-3.9"/><path d="M5.6 16.6v1.9c0 .8.7 1.5 1.5 1.5h9.8c.8 0 1.5-.7 1.5-1.5v-1.9"/></svg>';
+    download.setAttribute('aria-label', '下载当前回放');
+    download.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      void this.toggleDownload();
+    });
+    this.downloadNode = download;
+    this.paintDownload();
+    head.append(back, title, download, clipSound);
 
     // 日期翻页：‹ 12月21日 周日 · 128段 ›
     const dayBar = document.createElement('div');
@@ -1176,6 +1315,10 @@ class Tile {
     timeline.append(marker);
 
     const drawTimeline = () => {
+      if (!canvas.isConnected) {
+        themeRedrawHooks.delete(drawTimeline);
+        return;
+      }
       const width = timeline.clientWidth || box.clientWidth || 320;
       const height = 56;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -1189,7 +1332,11 @@ class Tile {
       ctx.clearRect(0, 0, width, height);
       const trackTop = 8;
       const trackHeight = 22;
-      ctx.fillStyle = 'rgba(120, 130, 150, .16)';
+      const themeColor = (name, fallback) => {
+        const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return value || fallback;
+      };
+      ctx.fillStyle = themeColor('--pb-track-color', 'rgba(120, 130, 150, .16)');
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(0, trackTop, width, trackHeight, 6);
       else ctx.rect(0, trackTop, width, trackHeight);
@@ -1217,7 +1364,7 @@ class Tile {
       for (const run of runs) {
         const x = (run.start % 86400) / 86400 * width;
         const w = Math.max(1.5, Math.min(width - x, (run.end - run.start) / 86400 * width));
-        ctx.fillStyle = '#3B7BF6';
+        ctx.fillStyle = themeColor('--pb-run-color', '#3B7BF6');
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(x, trackTop, w, trackHeight, 3);
         else ctx.rect(x, trackTop, w, trackHeight);
@@ -1227,14 +1374,14 @@ class Tile {
       for (const run of events) {
         const x = (run.start % 86400) / 86400 * width;
         const w = Math.max(1.5, Math.min(width - x, (run.end - run.start) / 86400 * width));
-        ctx.fillStyle = '#F5A524';
+        ctx.fillStyle = themeColor('--pb-event-color', '#F5A524');
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(x, trackTop, w, trackHeight, 1.5);
         else ctx.rect(x, trackTop, w, trackHeight);
         ctx.fill();
       }
       // 刻度：0/6/12/18/24 点，时间朝下，和官方回放轴一致。
-      ctx.fillStyle = 'rgba(140, 150, 168, .95)';
+      ctx.fillStyle = themeColor('--pb-tick-color', 'rgba(140, 150, 168, .95)');
       ctx.font = '10px -apple-system, "Noto Sans SC", sans-serif';
       ctx.textBaseline = 'top';
       for (let hour = 0; hour <= 24; hour += 6) {
@@ -1246,6 +1393,8 @@ class Tile {
         ctx.fillText(text, left, trackTop + trackHeight + 7);
       }
     };
+
+    themeRedrawHooks.add(drawTimeline);
 
     const dayStartSeconds = () => Math.floor(new Date(`${this.clipDay}T00:00:00`).getTime() / 1000);
     const seekAt = (clientX) => {
@@ -1291,7 +1440,9 @@ class Tile {
       const dayRows = dayClips(this.clipDay);
       const showEvents = eventReliable(dayRows);
       const rows = dayRows.slice().sort((a, b) => b.start - a.start);
+      const entries = [];
       grid.replaceChildren();
+      this.gridEntries = entries;
       empty.classList.toggle('hidden', rows.length > 0);
       const shown = this.clipShown || 60;
       for (const clip of rows.slice(0, shown)) {
@@ -1336,6 +1487,7 @@ class Tile {
           void this.startPlayback(clip, 0);
         });
         grid.append(card);
+        entries.push({ clip, card });
       }
       more.classList.toggle('hidden', rows.length <= shown);
       scroll.scrollTop = 0;
@@ -1344,8 +1496,28 @@ class Tile {
       drawTimeline();
       renderGrid();
     };
+    // 工具条：生成当前可见片段的预览封面；下载完成后也在这里给「分享」。
+    const tools = document.createElement('div');
+    tools.className = 'pb-tools';
+    const preview = document.createElement('button');
+    preview.type = 'button';
+    preview.className = 'pb-tool';
+    preview.textContent = '生成预览';
+    preview.title = '为当前屏幕内的片段抓一张封面';
+    preview.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      void this.generateThumbs();
+    });
+    const toolInfo = document.createElement('span');
+    toolInfo.className = 'pb-toolinfo';
+    this.toolsNode = tools;
+    this.previewNode = preview;
+    this.toolInfoNode = toolInfo;
+    tools.append(preview, toolInfo);
+    this.paintTools();
     scroll.append(grid, empty, more);
-    box.append(head, dayBar, timeline, scroll);
+    box.append(head, dayBar, timeline, tools, scroll);
     paintDay();
     box.classList.remove('hidden');
     this.root.classList.add('clips-open');
@@ -1368,10 +1540,10 @@ class Tile {
 
   /// 回放走 WebView/MSE 解码，画面就在 <video> 里，可以直接抓一帧当封面。
   /// 只抓用户真的播过的那一小段，不给摄像头额外切流，避免反复重建播放器。
-  async captureClipThumbnail(clip) {
+  async captureClipThumbnail(clip, force = false) {
     if (this.destroyed) return;
     const key = thumbKey(this.device.did, this.lens, clip.start);
-    if (thumbStore.has(key)) return;
+    if (!force && thumbStore.has(key)) return;
     const video = this.video;
     if (!video) return;
     const deadline = Date.now() + 8000;
@@ -1383,8 +1555,8 @@ class Tile {
     await new Promise((resolve) => setTimeout(resolve, 600));
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = 480;
-      canvas.height = 270;
+      canvas.width = 360;
+      canvas.height = 203;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       // 等比裁切铺满 16:9 封面，4:3 的机型也不变形。
@@ -1392,11 +1564,194 @@ class Tile {
       const width = video.videoWidth * scale;
       const height = video.videoHeight * scale;
       ctx.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-      rememberThumb(key, canvas.toDataURL('image/jpeg', 0.6));
+      rememberThumb(key, canvas.toDataURL('image/jpeg', 0.55));
       this.refreshClipThumbs();
     } catch {
       /* 抓帧失败就继续显示时段占位，不影响回放 */
     }
+  }
+
+  /// 下载按钮状态：灰=没选段；蓝=可下载；按下后变成停止方块。
+  paintDownload() {
+    const node = this.downloadNode;
+    if (!node) return;
+    node.disabled = !this.downloading && (!this.activeClip || this.thumbBusy);
+    node.classList.toggle('on', this.downloading);
+    node.innerHTML = this.downloading
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.4"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v9"/><path d="M8.1 10.1L12 14l3.9-3.9"/><path d="M5.6 16.6v1.9c0 .8.7 1.5 1.5 1.5h9.8c.8 0 1.5-.7 1.5-1.5v-1.9"/></svg>';
+    node.setAttribute('aria-label', this.downloading ? '停止下载' : '下载当前回放');
+  }
+
+  /// 工具条：左边生成预览，右边显示下载进度或已保存文件名（带分享入口）。
+  paintTools() {
+    const info = this.toolInfoNode;
+    const preview = this.previewNode;
+    if (!info || !preview) return;
+    preview.disabled = this.downloading || this.thumbBusy;
+    preview.textContent = this.thumbBusy ? '生成中…' : '生成预览';
+    if (this.downloading) {
+      info.textContent = `正在下载回放 ${Math.round(this.downloadProgress * 100)}%`;
+    } else if (this.downloadSaved) {
+      info.textContent = `已保存 ${this.downloadSaved}`;
+    } else {
+      info.textContent = '';
+    }
+    let share = this.toolsNode.querySelector('.pb-share');
+    if (this.downloadSaved && !this.downloading) {
+      if (!share) {
+        share = document.createElement('button');
+        share.type = 'button';
+        share.className = 'pb-tool pb-share';
+        share.textContent = '分享';
+        share.addEventListener('click', (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          void this.shareSaved();
+        });
+        this.toolsNode.append(share);
+      }
+    } else if (share) {
+      share.remove();
+    }
+  }
+
+  async toggleDownload() {
+    if (this.downloading) {
+      await this.stopDownload();
+      return;
+    }
+    const clip = this.activeClip;
+    if (!clip) {
+      flash('先在下面点一段录像，再点下载');
+      return;
+    }
+    await this.startDownload(clip);
+  }
+
+  /// 下载 = 从头播这一整段，同时让后端把码流直接 remux 成 mp4 落盘。
+  /// 和桌面端同一套路：不重新编码，画质无损，也不用在手机上开编码器。
+  async startDownload(clip) {
+    if (this.downloading || this.thumbBusy || !this.recordHook) return;
+    this.downloading = true;
+    this.activeClip = clip;
+    this.downloadProgress = 0;
+    this.downloadSaved = '';
+    this.paintDownload();
+    this.paintTools();
+    try {
+      flash('正在下载存储卡回放…');
+      await this.startPlayback(clip, 0);
+      await this.waitFirstFrame(9000);
+      const video = this.video;
+      const file = await this.recordHook(true, {
+        width: video?.videoWidth || 0,
+        height: video?.videoHeight || 0,
+        lensId: this.lens,
+      });
+      if (!file) throw new Error('录像未能开始');
+      await video?.play?.().catch(() => {});
+      const total = Math.max(1, clip.duration || 60);
+      const started = Date.now();
+      const deadline = started + (total + 20) * 1000;
+      while (this.downloading && Date.now() < deadline) {
+        this.downloadProgress = Math.min(0.999, (Date.now() - started) / 1000 / total);
+        this.paintTools();
+        if ((Date.now() - started) / 1000 >= total - 0.8) break;
+        await wait(300);
+      }
+    } catch (error) {
+      flash(`下载回放：${error?.message || error}`);
+    }
+    await this.stopDownload();
+  }
+
+  async stopDownload() {
+    if (!this.downloading) return;
+    this.downloading = false;
+    this.paintDownload();
+    this.paintTools();
+    try {
+      const file = await this.recordHook?.(false, {});
+      this.downloadSaved = file?.fileName || '';
+      flash(this.downloadSaved ? `回放已保存：${this.downloadSaved}` : '回放没有存下来，请重试');
+    } catch (error) {
+      flash(`保存回放失败：${error?.message || error}`);
+    }
+    this.paintTools();
+  }
+
+  async shareSaved() {
+    if (!this.downloadSaved) return;
+    try {
+      await this.shareHook?.(this.downloadSaved);
+    } catch (error) {
+      flash(`分享失败：${error?.message || error}`);
+    }
+  }
+
+  async waitFirstFrame(timeout) {
+    const video = this.video;
+    if (!video) return;
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline && !this.destroyed) {
+      if (video.readyState >= 2 && video.videoWidth > 0) return;
+      await wait(120);
+    }
+  }
+
+  /// 给当前屏幕里还没有封面的片段各抓一张预览。
+  /// 存储卡录像没有服务端缩略图，只能逐段起播抓帧：一次只做一屏、串行进行，
+  /// 中途用户点别的片段或开始下载就让位，避免两路切流撞在一起。
+  async generateThumbs() {
+    if (this.thumbBusy || this.downloading) return;
+    const pending = this.visibleClips().filter(
+      (clip) => !thumbStore.has(thumbKey(this.device.did, this.lens, clip.start)),
+    );
+    if (!pending.length) {
+      flash('当前屏幕的片段都有预览了');
+      return;
+    }
+    const resume = this.playbackMode ? this.activeClip : undefined;
+    this.thumbBusy = true;
+    this.thumbBurst = true;
+    this.paintTools();
+    this.paintDownload();
+    let done = 0;
+    try {
+      for (const clip of pending) {
+        if (this.destroyed || this.downloading || !this.thumbBusy) break;
+        await this.startPlayback(clip, 0);
+        await this.waitFirstFrame(6000);
+        await this.captureClipThumbnail(clip, true);
+        done += 1;
+        flash(`正在生成预览 ${done}/${pending.length}`);
+        this.paintTools();
+      }
+    } catch (error) {
+      flash(`生成预览：${error?.message || error}`);
+    } finally {
+      this.thumbBusy = false;
+      this.thumbBurst = false;
+      this.paintTools();
+      this.paintDownload();
+      if (this.downloading) return;
+      if (resume && this.playbackMode) void this.startPlayback(resume, 0);
+      else if (this.playbackMode) void this.togglePlayback();
+    }
+  }
+
+  /// 网格里当前滚动到屏幕内的片段（最多 8 个），用于「生成预览」。
+  visibleClips() {
+    const scroll = this.clipsNode?.querySelector('.pb-scroll');
+    if (!scroll) return [];
+    const view = scroll.getBoundingClientRect();
+    const out = [];
+    for (const entry of this.gridEntries) {
+      const rect = entry.card.getBoundingClientRect();
+      if (rect.bottom > view.top + 6 && rect.top < view.bottom - 6) out.push(entry.clip);
+    }
+    return out.slice(0, 8);
   }
 
   /// 回放面板的顶边贴着画面底边：按 video 元素的真实位置写 CSS 变量。
@@ -1413,6 +1768,10 @@ class Tile {
 
   async startPlayback(clip, offset = 0) {
     if (!this.playHook) return;
+    // 换到别的片段就把没结束的下载收尾，否则录的是半截另一段。
+    if (this.downloading && clip !== this.activeClip) await this.stopDownload();
+    this.activeClip = clip;
+    this.paintDownload();
     // 点选录像后先清掉旧直播缓冲并切到回放状态；否则新录像分片到达前，
     // 界面会一直停在上一段直播最后一帧，看起来像“点了没反应”。
     this.playbackMode = true;
@@ -1561,6 +1920,53 @@ class Tile {
     apply();
     window.setTimeout(apply, 120);
     window.setTimeout(apply, 380);
+  }
+
+  /// 放大页 / 全屏的画面缩放：双指捏合、单指拖动、点顶栏倍数键循环。
+  applyZoom() {
+    const video = this.video;
+    if (!video) return;
+    const scale = this.zoom || 1;
+    if (scale <= 1.001 && !this.zoomX && !this.zoomY) {
+      video.style.transform = '';
+    } else {
+      video.style.transformOrigin = 'center center';
+      video.style.transform = `translate(${this.zoomX}px, ${this.zoomY}px) scale(${scale})`;
+    }
+    if (this.zoomNode) this.zoomNode.textContent = scale <= 1.001 ? '1×' : `${scale.toFixed(1)}×`;
+    if (nativeHevc && this.nativeVisible) this.updateNativeBounds(true);
+  }
+
+  /// 平移不要拖出画面边界，否则放大后一拖就跑成黑屏。
+  clampPan() {
+    const width = this.video?.clientWidth || 0;
+    const height = this.video?.clientHeight || 0;
+    const maxX = Math.max(0, ((this.zoom || 1) - 1) * width / 2);
+    const maxY = Math.max(0, ((this.zoom || 1) - 1) * height / 2);
+    this.zoomX = Math.min(maxX, Math.max(-maxX, this.zoomX || 0));
+    this.zoomY = Math.min(maxY, Math.max(-maxY, this.zoomY || 0));
+  }
+
+  resetZoom() {
+    this.zoom = 1;
+    this.zoomX = 0;
+    this.zoomY = 0;
+    this.pinchStart = 0;
+    this.pinchBase = 1;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
+    this.applyZoom();
+  }
+
+  /// 顶栏倍数键：1× → 2× → 3× → 1×，给不熟悉双指手势的用户一个入口。
+  cycleZoom() {
+    if (!this.root.classList.contains('expanded') && !this.root.classList.contains('theater')) return;
+    const next = this.zoom >= 2.9 ? 1 : this.zoom >= 1.9 ? 3 : 2;
+    this.zoom = next;
+    this.zoomX = 0;
+    this.zoomY = 0;
+    this.applyZoom();
+    flash(next > 1 ? `画面放大 ${next}×，单指拖动可平移` : '画面已恢复 1×');
   }
 
   cycleQuality() {
@@ -2074,6 +2480,20 @@ class Wall {
             did,
           })
         : Promise.resolve();
+    tile.recordHook = (enabled, extra = {}) =>
+      this.id
+        ? invoke('mobile_record', {
+            homeId: this.homeId,
+            generation: this.generation,
+            id: this.id,
+            did,
+            enabled,
+            width: extra.width ?? null,
+            height: extra.height ?? null,
+            lensId: extra.lensId ?? null,
+          })
+        : Promise.reject(new Error('未连接'));
+    tile.shareHook = (fileName) => invoke('mobile_share_recording', { fileName });
     tile.retryHook = () => this.retryDevice(did, true);
     tile.manualRetryHook = () => this.manualRetry(did);
     tile.onAspectChange = () => this.layoutTiles();
@@ -2718,39 +3138,113 @@ async function enterWall() {
 let activeThirdProvider = '';
 let wallThirdSignature = '';
 let wallLoadedKey = '';
+// 档位只决定一屏能看到几路，摄像头比格子多时就分页翻，不再直接截断。
+let wallCandidates = [];
+let wallPageIndex = 0;
+
+function wallPerPage() {
+  return Math.max(1, Math.min(MAX_PAGE, wallPreset));
+}
+
+function wallPageCount() {
+  return Math.max(1, Math.ceil(wallCandidates.length / wallPerPage()));
+}
+
+function paintPager() {
+  const pager = el('grid-pager');
+  if (!pager) return;
+  const pages = wallPageCount();
+  pager.classList.toggle('hidden', pages <= 1);
+  const info = el('page-info');
+  if (info) info.textContent = `${wallPageIndex + 1} / ${pages}`;
+  const prev = el('page-prev');
+  if (prev) prev.disabled = wallPageIndex <= 0;
+  const next = el('page-next');
+  if (next) next.disabled = wallPageIndex >= pages - 1;
+}
 
 async function loadHome(homeId, provider = '') {
   currentHomeId = homeId;
   activeThirdProvider = provider || '';
   const clearButton = el('provider-clear');
   if (clearButton) clearButton.classList.toggle('hidden', !activeThirdProvider);
-  wall.close();
   const devices = activeThirdProvider
     ? await invoke('mobile_third_party_devices', { provider: activeThirdProvider })
     : await invoke('mobile_cameras', { homeId });
   const online = devices.filter((device) => device.online);
-  const candidates = online.length ? online : devices;
-  // 档位决定格子排布（与桌面端一致）；实际接入路数不超过后端解码上限 25。
-  const { columns, rows } = monitorPresetGrid(wallPreset);
-  const chosen = candidates.slice(0, Math.min(MAX_PAGE, wallPreset));
+  wallCandidates = online.length ? online : devices;
+  wallPageIndex = 0;
+  await openWallPage();
+}
+
+/// 打开当前分页：只把这一屏的设备接入解码会话，翻页时重建这一屏。
+async function openWallPage() {
+  const per = wallPerPage();
+  const total = wallCandidates.length;
+  const pages = wallPageCount();
+  if (wallPageIndex >= pages) wallPageIndex = pages - 1;
+  const start = wallPageIndex * per;
+  const chosen = wallCandidates.slice(start, start + per);
+  wall.close();
   if (!chosen.length) {
     show('empty');
     return;
   }
   wall.prepare(chosen);
-  // 具体排布交给 wall.layoutTiles()：完整模式按画面比例自适应大小，铺满模式按分屏档位均分。
-  void columns;
-  void rows;
   for (const device of chosen) {
     wall.ensureTile(device.did, 0);
   }
   wall.layoutTiles();
+  paintPager();
+  wall.hooks.hint(pages > 1
+    ? `第 ${wallPageIndex + 1} / ${pages} 屏 · 共 ${total} 路画面，左右滑动或点下方箭头翻页`
+    : '');
   // 监控墙起流的同时后台预热看板清单，切到看板就不用再等云端。
-  void invoke('mobile_overview', { homeId, force: false }).catch(() => {});
-  await wall.open(homeId, chosen);
+  void invoke('mobile_overview', { homeId: currentHomeId, force: false }).catch(() => {});
+  await wall.open(currentHomeId, chosen);
   wallThirdSignature = thirdSignature();
-  wallLoadedKey = `${homeId}|${activeThirdProvider}`;
+  wallLoadedKey = `${currentHomeId}|${activeThirdProvider}`;
 }
+
+async function goWallPage(delta) {
+  const pages = wallPageCount();
+  const next = wallPageIndex + delta;
+  if (next < 0 || next >= pages || next === wallPageIndex) return;
+  wallPageIndex = next;
+  await openWallPage();
+}
+
+el('page-prev').addEventListener('click', () => void goWallPage(-1));
+el('page-next').addEventListener('click', () => void goWallPage(1));
+
+// 手机上直接左右滑动九宫格翻页；纵向滑动交给画面本身（云台/滚动）。
+(() => {
+  const grid = el('grid');
+  let startX = 0;
+  let startY = 0;
+  let tracking = false;
+  grid.addEventListener('touchstart', (event) => {
+    // 云台方向盘、按钮上的滑动留给控件自己，不要触发整屏翻页。
+    if (event.target instanceof Element && event.target.closest('button, input, .pad, .clips, .sheet')) {
+      tracking = false;
+      return;
+    }
+    if (event.touches.length !== 1) { tracking = false; return; }
+    startX = event.touches[0].clientX;
+    startY = event.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+  grid.addEventListener('touchend', (event) => {
+    if (!tracking) return;
+    tracking = false;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    void goWallPage(dx < 0 ? 1 : -1);
+  }, { passive: true });
+})();
 
 // ── 数据看板：五张统计卡 + 在线/离线筛选 ────────────────────────────────
 // 判定口径与桌面端共用 src/device-categories.ts，两边不会各写一套正则。
@@ -4137,6 +4631,181 @@ function thirdCodeRow(provider, key, busyKind) {
   return row;
 }
 
+/* ---------- 第三方摄像头：萤石 EZVIZ（云账号，只读设备清单） ---------- */
+let ezvizState = {
+  loggedIn: false, account: '', connected: false, loading: false, error: '',
+  devices: [], codeRequired: false, codeChannel: '', smsSent: false,
+};
+let ezvizBusy = '';
+let ezvizLocalError = '';
+const ezvizForm = { account: '', password: '', code: '' };
+
+function normalizeEzvizSnapshot(raw) {
+  const value = raw && typeof raw === 'object' ? raw : {};
+  const devices = Array.isArray(value.devices) ? value.devices : [];
+  return {
+    loggedIn: Boolean(value.loggedIn),
+    account: value.account ? String(value.account) : '',
+    connected: Boolean(value.connected),
+    loading: Boolean(value.loading),
+    error: value.error ? String(value.error) : '',
+    codeRequired: Boolean(value.codeRequired),
+    codeChannel: value.codeChannel === 'sms' ? 'sms' : value.codeChannel === 'trustedDevice' ? 'trustedDevice' : '',
+    smsSent: Boolean(value.smsSent),
+    devices: devices.map((device) => ({
+      id: String(device.id || ''),
+      name: String(device.name || '萤石设备'),
+      categoryLabel: String(device.categoryLabel || ''),
+      model: String(device.model || ''),
+      firmware: String(device.firmware || ''),
+      online: Boolean(device.online),
+    })),
+  };
+}
+
+async function loadEzvizSnapshot() {
+  try {
+    const raw = await invoke('ezviz_snapshot');
+    if (raw) ezvizState = normalizeEzvizSnapshot(raw);
+  } catch { /* 保持当前状态 */ }
+}
+
+async function ezvizAction(kind, action) {
+  if (ezvizBusy) return;
+  ezvizBusy = kind;
+  ezvizLocalError = '';
+  if (thirdScreenVisible) renderThird();
+  try {
+    const raw = await action();
+    if (raw) ezvizState = normalizeEzvizSnapshot(raw);
+    if (kind === 'login') ezvizForm.code = '';
+    if (kind === 'send') ezvizState.smsSent = true;
+  } catch (error) {
+    ezvizLocalError = String(error?.message || error);
+  } finally {
+    ezvizBusy = '';
+    if (thirdScreenVisible) renderThird();
+  }
+}
+
+function bindEzvizInput(key, placeholder, type = 'text', inputmode = 'text') {
+  const input = node('input', 'field');
+  input.type = type;
+  input.inputMode = inputmode;
+  input.placeholder = placeholder;
+  input.autocomplete = type === 'password' ? 'current-password' : 'off';
+  input.value = ezvizForm[key] || '';
+  input.addEventListener('input', () => { ezvizForm[key] = input.value; });
+  return input;
+}
+
+function ezvizCard() {
+  const state = ezvizState;
+  const busy = Boolean(ezvizBusy);
+  const section = node('section', 'third-brand');
+  const head = node('div', 'third-brand-head');
+  head.append(node('span', 'third-brand-icon ezviz', '石'));
+  const titles = node('div', 'third-brand-head-text');
+  titles.append(
+    node('h2', '', '萤石 EZVIZ'),
+    node('span', 'supporting', state.loggedIn ? (state.account || '已登录') : '未登录'),
+  );
+  head.append(titles);
+  if (state.loggedIn) {
+    const actions = node('div', 'third-brand-head-actions');
+    const refresh = node('button', 'third-mini', ezvizBusy === 'refresh' ? '同步中' : '刷新');
+    refresh.type = 'button';
+    refresh.disabled = busy;
+    refresh.addEventListener('click', () => { void ezvizAction('refresh', () => invoke('ezviz_refresh')); });
+    const logout = node('button', 'third-mini', '退出');
+    logout.type = 'button';
+    logout.disabled = busy;
+    logout.addEventListener('click', () => { void ezvizAction('logout', () => invoke('ezviz_logout')); });
+    actions.append(refresh, logout);
+    head.append(actions);
+  }
+  section.append(head);
+
+  const message = ezvizLocalError
+    || state.error
+    || (ezvizBusy === 'login' ? '正在登录萤石账号…'
+      : ezvizBusy === 'refresh' ? '正在同步萤石设备清单…'
+        : ezvizBusy === 'send' ? '正在重新发送验证码…' : '');
+  if (message) section.append(node('p', 'third-error', message));
+
+  if (!state.loggedIn) {
+    const account = bindEzvizInput('account', '萤石账号（手机号 / 邮箱）', 'text', 'text');
+    account.disabled = busy;
+    section.append(account);
+    const password = bindEzvizInput('password', '萤石密码', 'password', 'text');
+    password.disabled = busy;
+    section.append(password);
+    const row = node('div', 'third-code-row');
+    const code = bindEzvizInput('code', '验证码（首次登录可能需要）', 'text', 'numeric');
+    code.maxLength = 12;
+    code.disabled = busy;
+    const send = node('button', 'outlined third-send', ezvizBusy === 'send' ? '发送中…' : ezvizState.smsSent ? '重新发送' : '发送验证码');
+    send.type = 'button';
+    send.disabled = busy;
+    send.addEventListener('click', () => {
+      if (!String(ezvizForm.account || '').trim() || !String(ezvizForm.password || '')) {
+        ezvizLocalError = '请先输入萤石账号和密码，再发送验证码。';
+        renderThird();
+        return;
+      }
+      void ezvizAction('send', () => invoke('ezviz_send_code'));
+    });
+    row.append(code, send);
+    section.append(row);
+    const login = node('button', 'filled third-submit', ezvizBusy === 'login' ? '登录中…' : '登录萤石 EZVIZ');
+    login.type = 'button';
+    login.disabled = busy;
+    login.addEventListener('click', () => {
+      const account = String(ezvizForm.account || '').trim();
+      const password = String(ezvizForm.password || '');
+      if (!account || !password) {
+        ezvizLocalError = '请输入萤石账号和密码。';
+        renderThird();
+        return;
+      }
+      const code = String(ezvizForm.code || '').trim();
+      void ezvizAction('login', () => invoke('ezviz_login', { account, password, code: code || null }));
+    });
+    section.append(login);
+    section.append(node('p', 'heater-login-tip', state.codeRequired
+      ? (state.codeChannel === 'sms'
+        ? '账号开启了终端绑定，验证码已通过短信发到绑定手机，填好后点登录。'
+        : '已向萤石 App 推送安全验证码（不是普通短信），请到萤石 App 的安全验证 / 消息里查看后填写。')
+      : '用萤石云 App 的账号和密码登录，账号只保存在本机。安卓端目前读取设备清单与在线状态，暂不播放画面。'));
+    return section;
+  }
+
+  const stateText = state.connected
+    ? `已同步 ${state.devices.length} 台设备`
+    : ezvizBusy === 'refresh'
+      ? '正在同步设备清单…'
+      : '账号已登录，点刷新获取设备';
+  section.append(node('p', 'third-account', `${state.account || '已登录'} · ${stateText}`));
+  if (state.devices.length) {
+    const list = node('div', 'third-devices');
+    for (const device of state.devices) {
+      const row = node('div', 'third-device');
+      const info = node('div', 'third-device-info');
+      info.append(
+        node('span', 'third-device-name', device.name || '萤石设备'),
+        node('span', 'third-device-meta', [device.categoryLabel, device.model, device.firmware].filter(Boolean).join(' · ') || '萤石设备'),
+      );
+      row.append(info, node('span', `heater-badge${device.online ? ' is-online' : ''}`, device.online ? '在线' : '离线'));
+      list.append(row);
+    }
+    section.append(list);
+  } else {
+    section.append(node('div', 'third-empty', '账号已登录，但暂时没有获取到设备。可以点上方「刷新」重试。'));
+  }
+  section.append(node('p', 'heater-login-tip', '萤石云账号用于读取设备清单与在线状态；安卓端暂不播放萤石画面。'));
+  return section;
+}
+
 function thirdCard(provider) {
   const snap = thirdSnapshot[provider];
   const busy = Boolean(thirdBusy[provider]);
@@ -4259,12 +4928,12 @@ function thirdCard(provider) {
 function renderThird() {
   const cards = el('third-cards');
   if (!cards) return;
-  cards.replaceChildren(haierCard(), thirdCard('xiaoyi'), thirdCard('hejiaqin'));
+  cards.replaceChildren(haierCard(), thirdCard('xiaoyi'), thirdCard('hejiaqin'), ezvizCard());
 }
 
 async function openThird() {
   if (!thirdScreenVisible) return;
-  await Promise.all([loadThirdSnapshots(), loadHaierSnapshot()]);
+  await Promise.all([loadThirdSnapshots(), loadHaierSnapshot(), loadEzvizSnapshot()]);
   if (!thirdScreenVisible) return;
   renderThird();
   if (haierSnapshot?.loggedIn) void refreshHaier(false);
@@ -4319,6 +4988,7 @@ async function handleThirdChanged() {
 el('third-refresh').addEventListener('click', () => void refreshThirdAll());
 void listen('xiaoyi-changed', () => void handleThirdChanged()).catch(() => {});
 void listen('hejiaqin-changed', () => void handleThirdChanged()).catch(() => {});
+void listen('ezviz-changed', () => { void (async () => { await loadEzvizSnapshot(); if (thirdScreenVisible) renderThird(); })(); }).catch(() => {});
 
 void listen('haier-changed', () => {
   if (!thirdScreenVisible) return;

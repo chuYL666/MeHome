@@ -135,3 +135,28 @@ pub use backend::Entry;
 
 #[cfg(target_os = "android")]
 pub use backend::install;
+
+/// 账号 JSON 落盘：桌面用加密信封写文件，安卓写进应用私有目录的凭据表，
+/// 两种实现的调用点保持一致，业务模块不用分平台写两套。
+pub fn save_json<T: serde::Serialize>(path: &std::path::Path, value: &T) -> crate::error::Result<()> {
+    let text = serde_json::to_string(value).map_err(|_| crate::error::AppError::new(
+        "secretStore",
+        "无法保存账号信息。",
+        true,
+    ))?;
+    Entry::new("mijia-desktop-json", &path.to_string_lossy())
+        .and_then(|entry| entry.set_password(&text))
+        .map_err(|_| crate::error::AppError::new("secretStore", "无法保存账号信息。", true))
+}
+
+pub fn load_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
+    let entry = Entry::new("mijia-desktop-json", &path.to_string_lossy()).ok()?;
+    let text = entry.get_password().ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn remove_json(path: &std::path::Path) {
+    if let Ok(entry) = Entry::new("mijia-desktop-json", &path.to_string_lossy()) {
+        let _ = entry.delete_credential();
+    }
+}

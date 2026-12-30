@@ -1,8 +1,26 @@
 //! Platform directories only; never derive private paths from frontend input.
 use crate::error::{AppError, Result};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// 安卓上 dirs 拿不到本机设置目录与视频目录，改由原生层（Kotlin）在启动时注入。
+static LOCAL_DATA: OnceLock<PathBuf> = OnceLock::new();
+static MEDIA_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn set_local_data_dir(directory: PathBuf) {
+    let _ = LOCAL_DATA.set(directory);
+}
+
+/// 应用外部文件目录（Android/data/<包名>/files/Movies），截图与录制都放这里，
+/// 既能被系统分享面板读到，也不需要存储权限。
+pub(crate) fn set_media_root(directory: PathBuf) {
+    let _ = MEDIA_ROOT.set(directory);
+}
 
 pub(crate) fn local_data_dir() -> Option<PathBuf> {
+    if let Some(directory) = LOCAL_DATA.get() {
+        return Some(directory.clone());
+    }
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
@@ -14,10 +32,20 @@ pub(crate) fn local_data_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn media_dir() -> Result<PathBuf> {
-    dirs::video_dir()
-        .or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
-        .map(|directory| directory.join("米家Desktop"))
-        .ok_or_else(|| AppError::new("mediaStorage", "无法取得本机视频目录。", true))
+    #[cfg(target_os = "android")]
+    {
+        if let Some(directory) = MEDIA_ROOT.get() {
+            return Ok(directory.clone());
+        }
+        return Err(AppError::new("mediaStorage", "无法取得手机录像保存目录。", true));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        dirs::video_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
+            .map(|directory| directory.join("米家Desktop"))
+            .ok_or_else(|| AppError::new("mediaStorage", "无法取得本机视频目录。", true))
+    }
 }
 
 pub(crate) fn open_directory(directory: &Path) -> Result<()> {

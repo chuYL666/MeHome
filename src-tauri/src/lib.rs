@@ -7,6 +7,7 @@ pub mod app_settings;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub mod haier;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod ezviz;
 pub mod hejiaqin;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub mod hejiaqin_wall;
