@@ -2088,7 +2088,13 @@ pub fn run() {
             crate::hejiaqin::hejiaqin_login,
             crate::hejiaqin::hejiaqin_password_login,
             crate::hejiaqin::hejiaqin_logout,
-            crate::hejiaqin::hejiaqin_media_url
+            crate::hejiaqin::hejiaqin_media_url,
+            crate::utility::utility_state,
+            crate::utility::utility_csg_send_code,
+            crate::utility::utility_csg_login,
+            crate::utility::utility_sgcc_login,
+            crate::utility::utility_refresh,
+            crate::utility::utility_remove_account
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

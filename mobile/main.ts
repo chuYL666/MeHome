@@ -11,6 +11,7 @@ import { isAir, isLight, isPlug, isCurtain, overviewCounts } from '../src/device
 import { deviceChoiceLabel, devicePropertyLabel, deviceServiceLabel, deviceUnit } from '../src/device-labels';
 import { monitorPresets, monitorPresetGrid } from '../src/monitor-layout';
 import { haierHeaters, renderHeaterCard } from '../src/haier-heater';
+import { accountLabel, formatKwh, formatMoney, gridSummary, pickAccount, providerName } from '../src/grid';
 
 declare const __APP_VERSION__: string;
 
@@ -47,25 +48,22 @@ const screens = {
   wall: el('wall'),
   dash: el('dash'),
   third: el('third'),
-  heater: el('heater'),
   empty: el('empty'),
 };
-let haierScreenVisible = false;
 let thirdScreenVisible = false;
 
 function show(name) {
   for (const key of Object.keys(screens)) {
     screens[key].classList.toggle('hidden', key !== name);
   }
-  // 登录页/空态不显示主导航，只有进入监控、看板或热水器后才出现。
+  // 登录页/空态不显示主导航，只有进入监控、看板或第三方后才出现。
   const tabs = el('tabs');
-  const tabbed = name === 'wall' || name === 'dash' || name === 'third' || name === 'heater';
+  const tabbed = name === 'wall' || name === 'dash' || name === 'third';
   if (tabs) tabs.classList.toggle('hidden', !tabbed);
-  for (const key of ['wall', 'dash', 'third', 'heater']) {
+  for (const key of ['wall', 'dash', 'third']) {
     const tab = el(`tab-${key}`);
     if (tab) tab.classList.toggle('is-active', name === key);
   }
-  haierScreenVisible = name === 'heater';
   thirdScreenVisible = name === 'third';
 }
 
@@ -2825,6 +2823,7 @@ function chip(label, value, extra, devices, kind, power) {
 }
 
 function renderOverview(devices, monitors, states = dashStates) {
+  dashRendered = true;
   dashDevices = devices;
   dashMonitors = monitors;
   dashStates = states;
@@ -2840,8 +2839,320 @@ function renderOverview(devices, monitors, states = dashStates) {
     chip('空调', String(airs.filter(working).length), '台工作中', airs, 'air', airs.length ? activePower(airs, states) : undefined),
     chip('插座', String(plugs.filter(working).length), '台工作中', plugs, 'plug', plugs.length ? activePower(plugs, states) : undefined),
     chip('监控', String(monitors.filter((device) => device.online).length), '台工作中', monitors, 'monitor'),
+    gridChip(),
   );
 }
+
+// ── 电网用电：看板第六张卡（南方电网 / 国家电网，只读） ─────────────────
+// 数据模型与文案口径复用桌面端 src/grid.ts，两侧算法一致。
+let utilityState = null;
+let utilityBusy = '';
+let utilityError = '';
+let utilityCodeSent = false;
+let gridPanelOpen = false;
+let gridLoginTab = 'csg';
+let gridSelectedId = '';
+let gridAddingAccount = false;
+const gridForm = { csgPhone: '', csgCode: '', sgccAccount: '', sgccPassword: '' };
+
+function gridAccountNow() {
+  return pickAccount(utilityState?.accounts || [], gridSelectedId);
+}
+
+function gridChip() {
+  const account = gridAccountNow();
+  const summary = gridSummary(account);
+  const card = node('button', 'dash-chip');
+  card.type = 'button';
+  card.append(node('span', 'dash-chip-label', account ? providerName(account.provider) : '电网'));
+  let value = '未登录';
+  if (account) {
+    const money = summary.balance !== null ? summary.balance : summary.arrears;
+    value = money !== null ? `¥ ${formatMoney(money)}` : '--';
+  }
+  card.append(node('strong', '', value));
+  const bits = [];
+  if (account) {
+    if (summary.monthKwh !== null) bits.push(`本月 ${formatKwh(summary.monthKwh)} kWh`);
+    const tail = String(account.accountNo || '').slice(-4);
+    if (tail) bits.push(`户号尾号 ${tail}`);
+  }
+  const extra = accountsHint(account, bits);
+  card.append(node('span', 'dash-chip-extra', extra));
+  card.addEventListener('click', () => { void openGridPanel(); });
+  return card;
+}
+
+function accountsHint(account, bits) {
+  if (utilityError) return utilityError;
+  if (!account) return utilityState === null ? '正在读取电网账号…' : '点这里登录电网账号';
+  if (account.lastError) return account.lastError;
+  return bits.join(' · ') || '点这里查看电网明细';
+}
+
+let dashRendered = false;
+
+function refreshDashGrid() {
+  if (!dashRendered || screens.dash.classList.contains('hidden')) return;
+  renderOverview(dashDevices, dashMonitors, dashStates);
+}
+
+async function loadUtilityState() {
+  try {
+    const next = await invoke('utility_state');
+    if (next) {
+      utilityState = next;
+      utilityError = '';
+    }
+  } catch (error) {
+    utilityError = String(error?.message || error);
+  }
+  refreshDashGrid();
+  if (gridPanelOpen) paintGridPanel();
+}
+
+function gridFormInput(key, placeholder, type = 'text', inputmode = 'text') {
+  const input = node('input', 'field');
+  input.type = type;
+  input.inputMode = inputmode;
+  input.placeholder = placeholder;
+  input.autocomplete = type === 'password' ? 'current-password' : 'off';
+  input.value = gridForm[key] || '';
+  input.addEventListener('input', () => { gridForm[key] = input.value; });
+  return input;
+}
+
+function gridMessage(text, kind = '') {
+  const line = node('p', kind ? `grid-message ${kind}` : 'grid-message', text);
+  return line;
+}
+
+function gridAccountCard(account) {
+  const summary = gridSummary(account);
+  const card = node('section', 'grid-account');
+  const head = node('div', 'grid-account-head');
+  head.append(node('strong', '', `${providerName(account.provider)} · ${accountLabel(account)}`));
+  const tail = String(account.accountNo || '').slice(-4);
+  head.append(node('span', 'grid-account-tail', tail ? `户号尾号 ${tail}` : ''));
+  card.append(head);
+
+  const bits = [];
+  if (summary.balance !== null) bits.push(`余额 ¥${formatMoney(summary.balance)}`);
+  if (summary.arrears !== null && summary.arrears > 0) bits.push(`欠费 ¥${formatMoney(summary.arrears)}`);
+  if (summary.monthKwh !== null) bits.push(`本月 ${formatKwh(summary.monthKwh)} kWh`);
+  if (summary.latest) bits.push(`${summary.headlineLabel} ${formatKwh(summary.latest.kwh)} kWh`);
+  card.append(node('p', 'grid-account-meta', bits.join(' · ') || '暂无读数，点刷新重试'));
+  if (account.updatedAt) {
+    const stamp = new Date(account.updatedAt * 1000);
+    const text = `${String(stamp.getMonth() + 1).padStart(2, '0')}/${String(stamp.getDate()).padStart(2, '0')} ${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')} 更新`;
+    card.append(node('p', 'grid-account-time', text));
+  }
+  if (account.lastError) card.append(node('p', 'grid-account-error', account.lastError));
+
+  const actions = node('div', 'grid-account-actions');
+  const refresh = node('button', 'outlined', utilityBusy === 'refresh' ? '刷新中…' : '刷新');
+  refresh.type = 'button';
+  refresh.disabled = Boolean(utilityBusy);
+  refresh.addEventListener('click', () => { void utilityRefresh(); });
+  const remove = node('button', 'outlined', '移除');
+  remove.type = 'button';
+  remove.disabled = Boolean(utilityBusy);
+  remove.addEventListener('click', () => { void utilityRemove(account.id); });
+  actions.append(refresh, remove);
+  card.append(actions);
+  return card;
+}
+
+function gridLoginForm() {
+  const wrap = node('div', 'grid-login');
+  const tabs = node('div', 'third-tabs');
+  for (const [mode, label] of [['csg', '南方电网'], ['sgcc', '国家电网']]) {
+    const tab = node('button', mode === gridLoginTab ? 'is-active' : '', label);
+    tab.type = 'button';
+    tab.disabled = Boolean(utilityBusy);
+    tab.addEventListener('click', () => {
+      gridLoginTab = mode;
+      utilityError = '';
+      paintGridPanel();
+    });
+    tabs.append(tab);
+  }
+  wrap.append(tabs);
+
+  if (gridLoginTab === 'csg') {
+    const phone = gridFormInput('csgPhone', '南网在线手机号', 'tel', 'tel');
+    phone.maxLength = 11;
+    phone.disabled = Boolean(utilityBusy);
+    const row = node('div', 'third-code-row');
+    const code = gridFormInput('csgCode', '短信验证码', 'text', 'numeric');
+    code.maxLength = 8;
+    code.disabled = Boolean(utilityBusy);
+    const send = node('button', 'outlined third-send', utilityBusy === 'send' ? '发送中…' : utilityCodeSent ? '重新发送' : '发送验证码');
+    send.type = 'button';
+    send.disabled = Boolean(utilityBusy);
+    send.addEventListener('click', () => { void utilitySendCode(); });
+    row.append(code, send);
+    const login = node('button', 'filled third-submit', utilityBusy === 'csg' ? '登录中…' : '登录南网在线');
+    login.type = 'button';
+    login.disabled = Boolean(utilityBusy);
+    login.addEventListener('click', () => { void utilityCsgLogin(); });
+    wrap.append(phone, row, login);
+    wrap.append(node('p', 'heater-login-tip', '用南网在线（95598.csg.cn）绑定了缴费户号的手机号收验证码登录；只读用电数据，不会做任何缴费操作。'));
+  } else {
+    const account = gridFormInput('sgccAccount', '网上国网账号（手机号）', 'tel', 'tel');
+    account.maxLength = 11;
+    account.disabled = Boolean(utilityBusy);
+    const password = gridFormInput('sgccPassword', '网上国网登录密码', 'password', 'text');
+    password.disabled = Boolean(utilityBusy);
+    const login = node('button', 'filled third-submit', utilityBusy === 'sgcc' ? '登录中…' : '登录国家电网');
+    login.type = 'button';
+    login.disabled = Boolean(utilityBusy);
+    login.addEventListener('click', () => { void utilitySgccLogin(); });
+    wrap.append(account, password, login);
+    wrap.append(node('p', 'heater-login-tip', '国网账号每天登录次数有限，失败别连续重试；密码只保存在本机的账号凭据库里。'));
+  }
+  if (utilityError) wrap.append(gridMessage(utilityError, 'is-error'));
+  return wrap;
+}
+
+function paintGridPanel() {
+  const body = el('grid-sheet-body');
+  if (!body) return;
+  const accounts = utilityState?.accounts || [];
+  if (!accounts.length) {
+    body.replaceChildren(
+      node('p', 'grid-message', utilityState === null
+        ? '正在读取电网账号…'
+        : '还没有登录电网账号。下面可以登录南方电网或国家电网，登录后看板会显示余额和本月用电。'),
+      gridLoginForm(),
+    );
+    return;
+  }
+  const parts = accounts.map((account) => gridAccountCard(account));
+  const addArea = node('div', `grid-add-area${gridAddingAccount ? '' : ' hidden'}`);
+  addArea.append(gridLoginForm());
+  const more = node('button', 'outlined grid-add', gridAddingAccount ? '收起登录表单' : '添加其它电网账号');
+  more.type = 'button';
+  more.disabled = Boolean(utilityBusy);
+  more.addEventListener('click', () => {
+    gridAddingAccount = !gridAddingAccount;
+    paintGridPanel();
+  });
+  parts.push(more, addArea);
+  body.replaceChildren(...parts);
+}
+
+async function openGridPanel() {
+  gridPanelOpen = true;
+  utilityError = '';
+  el('grid-sheet').classList.remove('hidden');
+  paintGridPanel();
+  await loadUtilityState();
+}
+
+function closeGridPanel() {
+  gridPanelOpen = false;
+  el('grid-sheet').classList.add('hidden');
+}
+
+async function runUtility(kind, action) {
+  if (utilityBusy) return;
+  utilityBusy = kind;
+  utilityError = '';
+  paintGridPanel();
+  refreshDashGrid();
+  try {
+    const next = await action();
+    if (next) {
+      utilityState = next;
+      utilityError = '';
+    }
+  } catch (error) {
+    utilityError = String(error?.message || error);
+  } finally {
+    utilityBusy = '';
+    paintGridPanel();
+    refreshDashGrid();
+  }
+}
+
+function utilitySendCode() {
+  const phone = String(gridForm.csgPhone || '').trim();
+  if (!validatePhone(phone)) {
+    utilityError = '请输入 11 位手机号。';
+    paintGridPanel();
+    return;
+  }
+  if (utilityBusy) return;
+  utilityBusy = 'send';
+  utilityError = '';
+  paintGridPanel();
+  void (async () => {
+    try {
+      await invoke('utility_csg_send_code', { phone });
+      utilityCodeSent = true;
+    } catch (error) {
+      utilityError = String(error?.message || error);
+    } finally {
+      utilityBusy = '';
+      paintGridPanel();
+    }
+  })();
+}
+
+function utilityCsgLogin() {
+  const phone = String(gridForm.csgPhone || '').trim();
+  const code = String(gridForm.csgCode || '').trim();
+  if (!validatePhone(phone)) {
+    utilityError = '请输入 11 位手机号。';
+    paintGridPanel();
+    return;
+  }
+  if (!code) {
+    utilityError = '请输入短信验证码。';
+    paintGridPanel();
+    return;
+  }
+  void runUtility('csg', async () => {
+    const next = await invoke('utility_csg_login', { phone, code });
+    gridForm.csgCode = '';
+    utilityCodeSent = false;
+    return next;
+  });
+}
+
+function utilitySgccLogin() {
+  const account = String(gridForm.sgccAccount || '').trim();
+  const password = String(gridForm.sgccPassword || '');
+  if (!validatePhone(account)) {
+    utilityError = '请输入 11 位国网账号手机号。';
+    paintGridPanel();
+    return;
+  }
+  if (!password) {
+    utilityError = '请输入国网登录密码。';
+    paintGridPanel();
+    return;
+  }
+  void runUtility('sgcc', async () => {
+    const next = await invoke('utility_sgcc_login', { account, password });
+    gridForm.sgccPassword = '';
+    return next;
+  });
+}
+
+function utilityRefresh() {
+  void runUtility('refresh', () => invoke('utility_refresh'));
+}
+
+function utilityRemove(id) {
+  void runUtility('remove', () => invoke('utility_remove_account', { id }));
+}
+
+el('grid-sheet-close').addEventListener('click', closeGridPanel);
+el('grid-sheet').addEventListener('click', (event) => {
+  if (event.target === el('grid-sheet')) closeGridPanel();
+});
 
 /// 看板缓存：上次的清单与开关状态先画出来，网络回来再刷新，
 /// 这样再进看板不用干等云端。
@@ -2875,6 +3186,8 @@ function writeDashCache(homeId, devices, monitors, states) {
 async function loadDashboard(homeId, force = false) {
   const notice = el('dash-notice');
   if (!homeId) return;
+  // 电网数据是本地缓存，先回显再等云端设备清单，不必阻塞。
+  void loadUtilityState();
   const seq = ++dashSeq;
   // 先拿缓存秒开，用户不用对着空白等云端。
   const cached = readDashCache(homeId);
@@ -3418,13 +3731,14 @@ el('panel').addEventListener('click', (event) => {
   if (event.target === el('panel')) closePanel();
 });
 
-/* ---------- 海尔热水器：只看当前温度和开关机，登录海尔智家账号 ---------- */
+/* ---------- 海尔智家（热水器）：并入第三方页，只看当前温度和开关机 ---------- */
 let haierSnapshot = null;
 let haierLoading = false;
 let haierLoadAgain = false;
 let haierBusy = false;
 let haierError = '';
 let haierEventTimer = 0;
+const haierForm = { phone: '', password: '' };
 
 function haierErrorMessage(error) {
   if (error && typeof error === 'object' && 'message' in error) return String(error.message);
@@ -3439,50 +3753,95 @@ function renderHeaterDevice(device, connected) {
   });
 }
 
-function renderHeater() {
-  const loading = haierSnapshot === null;
-  const loggedIn = !!haierSnapshot?.loggedIn;
-  const loadingNode = el('heater-loading');
-  const login = el('heater-login');
-  const view = el('heater-view');
-  const refresh = el('heater-refresh');
-  const logout = el('heater-logout');
-  if (loadingNode) loadingNode.classList.toggle('hidden', !loading);
-  if (login) login.classList.toggle('hidden', loading || loggedIn);
-  if (view) view.classList.toggle('hidden', loading || !loggedIn);
-  if (refresh) {
-    refresh.classList.toggle('hidden', loading || !loggedIn);
-    refresh.disabled = haierBusy;
-  }
-  if (logout) {
-    logout.classList.toggle('hidden', loading || !loggedIn);
-    logout.disabled = haierBusy;
-  }
-  if (loading || !loggedIn) return;
+/** 海尔卡片和第三方摄像头卡片同页，只有第三方页可见时才重绘。 */
+function renderHaierIfVisible() {
+  if (thirdScreenVisible) renderThird();
+}
 
-  const notice = el('heater-notice');
-  const message = haierError || haierSnapshot?.error || '';
-  if (notice) {
-    notice.textContent = message;
-    notice.classList.toggle('hidden', !message);
+function bindHaierInput(key, placeholder, type = 'text', inputmode = 'text') {
+  const input = node('input', 'field');
+  input.type = type;
+  input.inputMode = inputmode;
+  input.placeholder = placeholder;
+  input.autocomplete = type === 'password' ? 'current-password' : 'off';
+  input.value = haierForm[key] || '';
+  input.addEventListener('input', () => { haierForm[key] = input.value; });
+  return input;
+}
+
+/** 第三方页里的海尔智家卡片：未登录显示账号密码表单，登录后列出热水器温度与开关机。 */
+function haierCard() {
+  const snap = haierSnapshot;
+  const loading = snap === null;
+  const loggedIn = !!snap?.loggedIn;
+  const section = node('section', 'third-brand');
+  const head = node('div', 'third-brand-head');
+  head.append(node('span', 'third-brand-icon haier', '海'));
+  const titles = node('div', 'third-brand-head-text');
+  titles.append(
+    node('h2', '', '海尔智家 / 热水器'),
+    node('span', 'supporting', loading ? '正在读取…' : loggedIn ? (snap?.phone || '已登录') : '未登录'),
+  );
+  head.append(titles);
+  if (loggedIn && !loading) {
+    const actions = node('div', 'third-brand-head-actions');
+    const refresh = node('button', 'third-mini', haierBusy ? '同步中' : '刷新');
+    refresh.type = 'button';
+    refresh.disabled = haierBusy;
+    refresh.addEventListener('click', () => { void refreshHaier(true); });
+    const logout = node('button', 'third-mini', '退出');
+    logout.type = 'button';
+    logout.disabled = haierBusy;
+    logout.addEventListener('click', () => { void doHaierLogout(); });
+    actions.append(refresh, logout);
+    head.append(actions);
   }
-  const account = el('heater-account');
-  if (account) {
-    const who = haierSnapshot?.phone ? `账号 ${haierSnapshot.phone}` : '已登录';
-    account.textContent = `${who} · ${haierSnapshot?.connected ? '网关已连接' : '正在连接网关…'}`;
+  section.append(head);
+
+  const message = haierError || snap?.error || '';
+  if (message) section.append(node('p', 'third-error', message));
+
+  if (loading) {
+    section.append(node('p', 'third-account', '正在读取海尔账号…'));
+    return section;
   }
-  const host = el('heater-devices');
-  if (!host) return;
-  const devices = haierHeaters(haierSnapshot);
-  host.replaceChildren();
+
+  if (!loggedIn) {
+    const phone = bindHaierInput('phone', '海尔智家手机号', 'tel', 'tel');
+    phone.maxLength = 11;
+    phone.disabled = haierBusy;
+    const password = bindHaierInput('password', '海尔智家登录密码', 'password', 'text');
+    password.disabled = haierBusy;
+    password.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitHaierLogin();
+      }
+    });
+    const login = node('button', 'filled third-submit', haierBusy ? '登录中…' : '登录海尔智家');
+    login.type = 'button';
+    login.disabled = haierBusy;
+    login.addEventListener('click', submitHaierLogin);
+    section.append(phone, password, login, node('p', 'heater-login-tip', '用海尔智家 App 的手机号和密码登录，账号状态只保存在本机。'));
+    return section;
+  }
+
+  const who = snap?.phone ? `账号 ${snap.phone}` : '已登录';
+  const devices = haierHeaters(snap);
+  const stateText = snap?.connected ? `已同步 ${devices.length} 台设备` : '正在连接海尔网关…';
+  section.append(node('p', 'third-account', `${who} · ${stateText}`));
   if (!devices.length) {
-    const empty = document.createElement('p');
-    empty.className = 'heater-empty';
-    empty.textContent = haierSnapshot?.connected ? '这个海尔账号下还没有热水器设备。' : '正在读取海尔热水器…';
-    host.append(empty);
-    return;
+    section.append(node('div', 'third-empty', snap?.connected ? '这个海尔账号下还没有热水器设备。' : '正在读取海尔热水器…'));
+    return section;
   }
-  for (const device of devices) host.append(renderHeaterDevice(device, !!haierSnapshot?.connected));
+  const list = node('div', 'heater-devices');
+  for (const device of devices) list.append(renderHeaterDevice(device, !!snap?.connected));
+  section.append(list);
+  return section;
+}
+
+function submitHaierLogin() {
+  void doHaierLogin(String(haierForm.phone || '').trim(), String(haierForm.password || ''));
 }
 
 async function loadHaierSnapshot() {
@@ -3506,7 +3865,7 @@ async function loadHaierSnapshot() {
     } while (haierLoadAgain);
   } finally {
     haierLoading = false;
-    if (haierScreenVisible) renderHeater();
+    renderHaierIfVisible();
   }
 }
 
@@ -3518,7 +3877,7 @@ async function refreshHaier(manual = false) {
   }
   haierBusy = true;
   haierError = '';
-  if (manual && haierScreenVisible) renderHeater();
+  if (manual) renderHaierIfVisible();
   try {
     const next = await invoke('haier_refresh');
     if (next) {
@@ -3529,7 +3888,7 @@ async function refreshHaier(manual = false) {
     haierError = haierErrorMessage(error);
   } finally {
     haierBusy = false;
-    if (haierScreenVisible) renderHeater();
+    renderHaierIfVisible();
   }
 }
 
@@ -3537,7 +3896,7 @@ async function controlHaier(deviceId, values) {
   if (haierBusy) return;
   haierBusy = true;
   haierError = '';
-  if (haierScreenVisible) renderHeater();
+  renderHaierIfVisible();
   try {
     await invoke('haier_set', { deviceId, values });
     // 网关下发后稍等一下再拉一次快照，让界面拿到设备确认后的状态。
@@ -3551,65 +3910,51 @@ async function controlHaier(deviceId, values) {
     haierError = haierErrorMessage(error);
   } finally {
     haierBusy = false;
-    if (haierScreenVisible) renderHeater();
+    renderHaierIfVisible();
   }
 }
 
-async function doHaierLogin() {
+async function doHaierLogin(phone, password) {
   if (haierBusy) return;
-  const phoneInput = el('haier-phone');
-  const passwordInput = el('haier-password');
-  const phone = String(phoneInput?.value || '').trim();
-  const password = String(passwordInput?.value || '');
-  const status = el('haier-login-status');
-  const button = el('haier-login-btn');
   if (!phone || !password) {
-    if (status) status.textContent = '请输入海尔账号手机号和密码。';
+    haierError = '请输入海尔智家手机号和密码。';
+    renderHaierIfVisible();
     return;
   }
   haierBusy = true;
   haierError = '';
-  if (button) button.disabled = true;
-  if (status) status.textContent = '正在登录海尔智家…';
+  renderHaierIfVisible();
   try {
     const next = await invoke('haier_login', { phone, password });
     if (next) {
       haierSnapshot = next;
       haierError = next.error || '';
     }
-    if (passwordInput) passwordInput.value = '';
-    if (status) status.textContent = '';
+    haierForm.password = '';
   } catch (error) {
-    if (status) status.textContent = `登录失败：${haierErrorMessage(error)}`;
+    haierError = haierErrorMessage(error);
   } finally {
     haierBusy = false;
-    if (button) button.disabled = false;
-    if (haierScreenVisible) renderHeater();
+    renderHaierIfVisible();
   }
 }
 
 async function doHaierLogout() {
   if (haierBusy) return;
   haierBusy = true;
-  if (haierScreenVisible) renderHeater();
+  haierError = '';
+  renderHaierIfVisible();
   try {
     const next = await invoke('haier_logout');
     if (next) haierSnapshot = next;
     haierError = '';
-    const status = el('haier-login-status');
-    if (status) status.textContent = '';
+    haierForm.password = '';
   } catch (error) {
     haierError = haierErrorMessage(error);
   } finally {
     haierBusy = false;
-    if (haierScreenVisible) renderHeater();
+    renderHaierIfVisible();
   }
-}
-
-async function openHeater() {
-  if (haierScreenVisible) renderHeater();
-  await loadHaierSnapshot();
-  if (haierSnapshot?.loggedIn) void refreshHaier(false);
 }
 
 /* ---------- 第三方摄像头：小翼管家 / 和家亲 ---------- */
@@ -3914,14 +4259,15 @@ function thirdCard(provider) {
 function renderThird() {
   const cards = el('third-cards');
   if (!cards) return;
-  cards.replaceChildren(thirdCard('xiaoyi'), thirdCard('hejiaqin'));
+  cards.replaceChildren(haierCard(), thirdCard('xiaoyi'), thirdCard('hejiaqin'));
 }
 
 async function openThird() {
   if (!thirdScreenVisible) return;
-  await loadThirdSnapshots();
+  await Promise.all([loadThirdSnapshots(), loadHaierSnapshot()]);
   if (!thirdScreenVisible) return;
   renderThird();
+  if (haierSnapshot?.loggedIn) void refreshHaier(false);
   const loggedIn = Object.keys(thirdSnapshot).filter((provider) => thirdSnapshot[provider].loggedIn && !thirdSnapshot[provider].connected && !thirdSnapshot[provider].loading);
   for (const provider of loggedIn) {
     void thirdAction(provider, 'refresh', () => invoke(`${provider}_refresh`));
@@ -3929,6 +4275,7 @@ async function openThird() {
 }
 
 async function refreshThirdAll() {
+  void refreshHaier(true);
   const providers = ['xiaoyi', 'hejiaqin'].filter((provider) => thirdSnapshot[provider].loggedIn);
   if (!providers.length) {
     await loadThirdSnapshots();
@@ -3973,24 +4320,11 @@ el('third-refresh').addEventListener('click', () => void refreshThirdAll());
 void listen('xiaoyi-changed', () => void handleThirdChanged()).catch(() => {});
 void listen('hejiaqin-changed', () => void handleThirdChanged()).catch(() => {});
 
-el('tab-heater').addEventListener('click', () => {
-  show('heater');
-  void openHeater();
-});
-el('heater-refresh').addEventListener('click', () => void refreshHaier(true));
-el('heater-logout').addEventListener('click', () => void doHaierLogout());
-el('haier-login-btn').addEventListener('click', () => void doHaierLogin());
-el('haier-password').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    void doHaierLogin();
-  }
-});
 void listen('haier-changed', () => {
-  if (!haierScreenVisible) return;
+  if (!thirdScreenVisible) return;
   window.clearTimeout(haierEventTimer);
   haierEventTimer = window.setTimeout(() => {
-    if (haierScreenVisible && !haierBusy) void loadHaierSnapshot();
+    if (thirdScreenVisible && !haierBusy) void loadHaierSnapshot();
   }, 250);
 }).catch(() => {});
 

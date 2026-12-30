@@ -43,6 +43,7 @@ pub mod fryer_control;
 pub mod history;
 pub mod health;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
+pub mod utility;
 pub mod xiaoyi;
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub mod xiaoyi_wall;

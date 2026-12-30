@@ -1,10 +1,10 @@
 {
-  "version": "1.3.47",
-  "notes": "和家亲 / 移动爱家接入家人共享摄像头：同步电脑版 1.8.17 的共享设备与 WebPlayer（WebSocket + 自定义 FLV/CDS）播放通道，登录后在第三方智能里能看到别人共享过来的移动看家摄像头（带「共享」标记），并可直接在九宫格出画面。",
-  "assetName": "mijia-android-1.3.47-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.47/mijia-android-1.3.47-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.47/mijia-android-1.3.47-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.47/mijia-android-1.3.47-arm64.apk",
-  "size": 14513712,
-  "sha256": "b4905b158e23ed9a309043da8ff9cb328472a87d1cd3f2a9c78c97395060a779"
+  "version": "1.3.48",
+  "notes": "第三方页合并海尔智家热水器（原来独立的「热水器」页取消，登录与开关机都在第三方卡里）；数据看板新增「电网」卡片，支持南方电网短信登录与国家电网账号登录，直接看余额、本月与最近一天用电。",
+  "assetName": "mijia-android-1.3.48-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.48/mijia-android-1.3.48-arm64.apk",
+  "size": 14972056,
+  "sha256": "d787876bac916c10f1f10e72742e0306206addb869ceb0bc8f8bc0cbb7125172"
 }

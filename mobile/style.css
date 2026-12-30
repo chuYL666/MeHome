@@ -1703,6 +1703,16 @@ body.tile-open .tabs { display: none !important; }
 }
 .pb-more.hidden { display: none; }
 
+/* 海尔智家：并入第三方页的品牌卡，图标用海尔蓝区分 */
+.third-brand-icon.haier { background: #E3F0FF; color: #00509E; }
+@media (prefers-color-scheme: dark) {
+  .third-brand-icon.haier { background: #0B2C4D; color: #7FC0FF; }
+}
+.third-brand .heater-devices .heater-card {
+  background: var(--md-surface-container-lowest);
+  box-shadow: 0 1px 2px var(--md-shadow);
+}
+
 /* ---------- 海尔热水器 ---------- */
 .heater-main {
   flex: 1;
@@ -1949,3 +1959,44 @@ body.tile-open .tabs { display: none !important; }
 .third-empty { margin: 8px 0; padding: 18px 10px; text-align: center; border-radius: 14px; background: var(--md-surface-container); color: var(--md-on-surface-variant); font-size: 12px; }
 .third-error { margin: 0 0 8px; color: var(--md-error); font-size: 12px; line-height: 17px; }
 .third-brand button:disabled { opacity: .5; }
+
+/* ---------- 电网用电（看板第六张卡 + 账号面板） ---------- */
+.grid-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.grid-account {
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--md-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.grid-account-head { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.grid-account-head strong { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-account-tail { flex: none; font-size: 12px; color: var(--md-on-surface-variant); }
+.grid-account-meta { margin: 0; font-size: 12px; line-height: 17px; color: var(--md-on-surface); }
+.grid-account-time { margin: 0; font-size: 11px; color: var(--md-on-surface-variant); }
+.grid-account-error { margin: 0; font-size: 12px; line-height: 17px; color: #B3261E; }
+@media (prefers-color-scheme: dark) {
+  .grid-account-error { color: #FF8A80; }
+}
+.grid-account-actions { display: flex; gap: 8px; margin-top: 2px; }
+.grid-account-actions button { flex: 1; height: 36px; margin: 0; font-size: 13px; border-radius: 999px; }
+.grid-message { margin: 0; font-size: 12px; line-height: 18px; color: var(--md-on-surface-variant); }
+.grid-message.is-error { color: #B3261E; }
+@media (prefers-color-scheme: dark) {
+  .grid-message.is-error { color: #FF8A80; }
+}
+.grid-login { display: flex; flex-direction: column; gap: 0; }
+.grid-login .third-tabs { margin-bottom: 10px; }
+.grid-login .field { margin-bottom: 8px; }
+.grid-add { height: 40px; margin: 0; font-size: 13px; border-radius: 999px; }
+.grid-add-area { display: flex; flex-direction: column; gap: 8px; }

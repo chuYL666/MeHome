@@ -295,7 +295,7 @@ pub fn set_data_dir(dir: std::path::PathBuf) {
     let _ = DATA_DIR.set(dir);
 }
 
-fn data_directory() -> Option<std::path::PathBuf> {
+pub(crate) fn data_directory() -> Option<std::path::PathBuf> {
     DATA_DIR
         .get()
         .cloned()
