@@ -1743,7 +1743,7 @@ class Tile {
     this.toolError = '';
     this.pbNote(`开始下载 start=${clip.start} channel=${clip.channel ?? 0}`);
     try {
-      flash('正在下载存储卡回放…');
+      flash(`正在下载 ${clipRange(clip)} 这一段…`);
       await this.startPlayback(clip, 0);
       // 录制是后端直接 remux 码流，得起播后等后端真的开始推流，否则录不到关键帧，
       // 停止时后端只能交出空文件，前端就表现为「下载失败」。
@@ -1759,8 +1759,8 @@ class Tile {
         height: video?.videoHeight || 0,
         lensId: this.lens,
       });
-      if (!file) throw new Error('录像未能开始');
-      this.pbNote(`后端开始录制 ${file.fileName || ''}`);
+      // 后端在「开始录制」这一步只回状态，文件要等停止录制才生成；这里不能因为有文件才继续。
+      this.pbNote(`后端已开始录制${file?.fileName ? ` ${file.fileName}` : ''}`);
       await video?.play?.().catch(() => {});
       // 让 remux 先拿到关键帧再开始计时，成品才不会比预期短一截。
       await wait(1200);

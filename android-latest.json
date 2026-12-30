@@ -1,11 +1,11 @@
 {
-  "version": "1.3.54",
-  "notes": "回放点格子能真正跳过去：起播失败不再停在实时画面，工具条直接写出原因，上一段没下完的录制会自动收尾，不再被「请先结束回看录像」挡住。每格缩略图右上角加了下载键：点哪一格就下从那格那一分钟开始的录像（连续 2 分钟），不用先播再点顶部下载。下载失败会写明原因并留在工具条上，回放没出图时提前拦下，不会交出空文件。工具条新增「诊断」，一键复制纯文本日志。自动更新走码云（新增 giteeUrl 字段），老版本仍走 GitHub 不受影响。",
-  "assetName": "mijia-android-1.3.54-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.54/mijia-android-1.3.54-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.54/mijia-android-1.3.54-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.54/mijia-android-1.3.54-arm64.apk",
-  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.54/mijia-android-1.3.54-arm64.apk",
-  "size": 13401260,
-  "sha256": "7a28ce6fc53d412c774179b28f00b11e5c71f5c172f3e5901b92cb6d183f27c3"
+  "version": "1.3.55",
+  "notes": "修掉 1.3.54 的下载失败：开始录制这一步后端只回状态、不返回文件，旧判断把它当成「录像未能开始」立刻中止，所以每次刚出图就被掐断、停止时自然没有完整帧。现在会真正连续录满 2 分钟（摄像头本段结束就收下已录部分），下完直接进相册 Movies/MeHome。回放点格子的跳转、每格右上角下载键、诊断日志都在。",
+  "assetName": "mijia-android-1.3.55-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.55/mijia-android-1.3.55-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.55/mijia-android-1.3.55-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.55/mijia-android-1.3.55-arm64.apk",
+  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.55/mijia-android-1.3.55-arm64.apk",
+  "size": 13401252,
+  "sha256": "63a2248bda0439660fca3a69c75ac925b128fa5ea9366ce114b62b449839ed18"
 }
