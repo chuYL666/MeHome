@@ -350,6 +350,9 @@ class Tile {
     // 后端在录制中途报的错（码流断了、编码参数变了），下载循环据此提前收尾保存。
     this.downloadIssue = '';
     this.downloadStartedAt = 0;
+    // 每次下载一个令牌：用户在「等首帧」期间点停止，旧流程的 await 回来必须立刻作废，
+    // 不能停完又自己起录（审查报告 S7）。
+    this.downloadToken = 0;
     this.downloadNode = undefined;
     // 监控墙的 poll 把后端错误交到这里：下载中一旦出问题就立刻停止并保存已录到的部分。
     (window as any).__pbStreamIssue = (text: string) => {
@@ -1745,11 +1748,22 @@ class Tile {
     await this.startDownload(clip);
   }
 
+  /// 下一段：摄像头按分钟切段，本段播完就接着录下一段，才能凑满用户要的这一分钟。
+  clipAfter(clip) {
+    if (!clip) return undefined;
+    const after = this.clipList
+      .filter((item) => item.start > clip.start + 5)
+      .sort((a, b) => a.start - b.start);
+    return after[0];
+  }
+
   /// 下载 = 从头播这一整段，同时让后端把码流直接 remux 成 mp4 落盘。
   /// 和桌面端同一套路：不重新编码，画质无损，也不用在手机上开编码器。
   async startDownload(clip) {
     if (this.downloading || this.thumbBusy || !this.recordHook) return;
     this.downloading = true;
+    const token = (this.downloadToken = (this.downloadToken || 0) + 1);
+    const alive = () => this.downloading && this.downloadToken === token;
     this.activeClip = clip;
     this.downloadProgress = 0;
     this.downloadSaved = '';
@@ -1760,10 +1774,13 @@ class Tile {
     try {
       flash(`正在下载 ${clipRange(clip)} 这一段…`);
       await this.startPlayback(clip, 0);
+      if (!alive()) return;
       // 录制是后端直接 remux 码流，得起播后等后端真的开始推流，否则录不到关键帧，
       // 停止时后端只能交出空文件，前端就表现为「下载失败」。
       await this.waitFirstFrame(12000);
+      if (!alive()) return;
       await wait(600);
+      if (!alive()) return;
       const video = this.video;
       if (!video || !video.videoWidth) {
         throw new Error('回放画面还没出图，下载没开始（等画面出来再点一次）');
@@ -1776,6 +1793,16 @@ class Tile {
       });
       // 后端在「开始录制」这一步只回状态，文件要等停止录制才生成；这里不能因为有文件才继续。
       this.pbNote(`后端已开始录制${file?.fileName ? ` ${file.fileName}` : ''}`);
+      if (!alive()) {
+        // 起录的同时用户已经点了停止：这里补一次收尾，别让后端录到关墙为止。
+        this.pbNote('已取消，立即收尾');
+        try {
+          await this.recordHook?.(false, {});
+        } catch {
+          /* 收尾失败也不影响后续重试 */
+        }
+        return;
+      }
       await video?.play?.().catch(() => {});
       // 让 remux 先拿到关键帧再开始计时，成品才不会比预期短一截。
       await wait(1200);
@@ -1787,6 +1814,11 @@ class Tile {
       this.downloadStartedAt = Math.floor(Date.now() / 1000);
       const started = Date.now();
       const deadline = started + (total + 20) * 1000;
+      // 摄像头一格只有一分钟，而且回放常以快进速度推送，本段很快就播完停流。
+      // 只录本段会得到几十秒的短文件，所以在录制不停的前提下自动续播下一段，凑满目标时长。
+      let lastPosition = video?.currentTime ?? 0;
+      let lastProgressAt = Date.now();
+      let continued = 0;
       while (this.downloading && Date.now() < deadline) {
         const seconds = (Date.now() - started) / 1000;
         this.downloadProgress = Math.min(0.999, seconds / total);
@@ -1796,7 +1828,29 @@ class Tile {
           break;
         }
         if (seconds >= total - 0.8) break;
-        if (video?.ended && seconds > 3) break;
+        const position = video?.currentTime ?? 0;
+        if (Math.abs(position - lastPosition) > 0.05) {
+          lastPosition = position;
+          lastProgressAt = Date.now();
+        }
+        // 画面停了 3 秒（本段播完或断流）：接着播下一段，录制不中断。
+        if (video?.ended || Date.now() - lastProgressAt > 3000) {
+          const next = this.clipAfter(this.activeClip);
+          if (!next || continued >= 4) {
+            this.pbNote(`没有下一段可续播（已续 ${continued} 段）`);
+            break;
+          }
+          continued += 1;
+          this.pbNote(`本段结束，续播 start=${next.start}（第 ${continued} 次）`);
+          // 先认下这一段，startPlayback 才不会把它当成「换段」而停掉正在进行的下载。
+          this.activeClip = next;
+          lastProgressAt = Date.now();
+          lastPosition = 0;
+          await this.startPlayback(next, 0).catch((error) => {
+            this.pbNote(`续播失败：${error?.message || error}`);
+          });
+          continue;
+        }
         await wait(300);
       }
     } catch (error) {
@@ -1812,6 +1866,8 @@ class Tile {
   async stopDownload() {
     if (!this.downloading) return;
     this.downloading = false;
+    // 让还在 await 的旧流程作废，避免「停了又自己开始录」。
+    this.downloadToken = (this.downloadToken || 0) + 1;
     this.paintDownload();
     this.paintTools();
     try {
@@ -1825,9 +1881,13 @@ class Tile {
       if (!this.downloadSaved) {
         // 录制中途会话被重建时后端已经自动收尾落盘，这里按最近录像找回，
         // 免得用户「进度 100% 却没有视频」还要再下一遍。
-        const recovered = await invoke<string | null>('mobile_latest_recording', {
-          since: this.downloadStartedAt,
-        }).catch(() => null);
+        let recovered: string | null = null;
+        for (let attempt = 0; attempt < 4 && !recovered; attempt += 1) {
+          if (attempt > 0) await wait(1500);
+          recovered = await invoke<string | null>('mobile_latest_recording', {
+            since: this.downloadStartedAt,
+          }).catch(() => null);
+        }
         if (recovered) {
           this.downloadSaved = recovered;
           this.pbNote(`找回刚录好的文件 ${recovered}`);
@@ -1953,7 +2013,7 @@ class Tile {
   }
 
   pbDiagnostics() {
-    const head = `摄像头 ${this.device?.name || ''} / ${this.device?.did || ''}\n播放支持=${this.playbackSupported} 回放模式=${this.playbackMode} 已录制=${this.downloading}`;
+    const head = `版本=${APP_VERSION}\n摄像头 ${this.device?.name || ''} / ${this.device?.did || ''}\n播放支持=${this.playbackSupported} 回放模式=${this.playbackMode} 已录制=${this.downloading}`;
     return [head, ...this.pbLog].join('\n');
   }
 
@@ -2489,6 +2549,9 @@ class Wall {
     // 当前正在对讲的摄像头。对讲是整机半双工：任何一路开麦时，所有格子的
     // 现场声音都要静音，否则其他格子的喇叭声会被手机麦克风收进去形成回音。
     this.talkDid = undefined;
+    // 对讲代次：开麦要等 getUserMedia 授权，期间用户可能已经关掉对讲/切墙/登出，
+    // 回来时必须复检代次，否则界面显示已关、麦克风还在采音往摄像头发（审查报告 S8）。
+    this.talkEpoch = 0;
     // 横竖屏旋转或分屏区域变化时，按当前宽高重新计算完整模式的格子尺寸。
     window.addEventListener('resize', () => this.layoutTiles());
     this.diagNode = document.getElementById('diag');
@@ -2764,6 +2827,7 @@ class Wall {
 
   async setTalk(did, enabled) {
     if (!this.id) return;
+    const epoch = (this.talkEpoch += 1);
     const setAllEchoMuted = (muted) => {
       for (const tile of this.tiles.values()) tile.setEchoMuted(muted);
     };
@@ -2790,7 +2854,8 @@ class Wall {
         did,
         enabled,
       });
-      if (enabled) await this.startMic(did);
+      if (epoch !== this.talkEpoch) return;
+      if (enabled) await this.startMic(did, epoch);
       else this.stopMic();
     } catch (error) {
       this.hooks.hint(`对讲失败：${error?.message || error}`);
@@ -2802,7 +2867,8 @@ class Wall {
     }
   }
 
-  async startMic(did) {
+  async startMic(did, epoch) {
+    const stale = () => epoch !== undefined && (epoch !== this.talkEpoch || this.talkDid !== did);
     this.stopMic();
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -2838,6 +2904,11 @@ class Wall {
           sampleSize: 16,
         },
       });
+      // 授权回来先看这次对讲是否还算数：不算就立刻释放麦克风，不建采集链路。
+      if (stale()) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       const Ctx = window.AudioContext || window.webkitAudioContext;
       const ctx = new Ctx();
       if (ctx.state === 'suspended') await ctx.resume();
@@ -2915,6 +2986,17 @@ class Wall {
       };
       source.connect(processor);
       processor.connect(ctx.destination);
+      if (stale()) {
+        try {
+          processor.disconnect();
+          source.disconnect();
+          for (const track of stream.getTracks()) track.stop();
+          void ctx.close();
+        } catch {
+          /* 已经关掉了，异常无意义 */
+        }
+        return;
+      }
       this.mic = { stream, ctx, source, processor, encoder, conditioning, frames, queue };
       void invoke('mobile_audio_call', { enabled: true }).catch(() => {});
       this.hooks.hint('对讲已开启，对着手机说话');
@@ -3216,6 +3298,9 @@ class Wall {
 
   close() {
     this.epoch += 1;
+    // 让还在等授权的开麦请求作废，避免关墙后麦克风自己亮起来。
+    this.talkEpoch += 1;
+    this.talkDid = undefined;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.resetRetryBookkeeping();
@@ -3262,6 +3347,23 @@ const wall = new Wall({
 let pendingUpdate = null;
 let updateChecking = false;
 
+// 后端已经比过版本，这里再兜一层：万一清单源里混进「与当前同版本」的条目
+// （例如刚发版、镜像还在同步），也不该弹更新窗让用户以为自己没装上。
+function versionTuple(text) {
+  const match = String(text || '').match(/(\d+)\.(\d+)\.(\d+)/);
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+function versionIsNewer(candidate, current) {
+  const next = versionTuple(candidate);
+  const now = versionTuple(current);
+  if (!next || !now) return true;
+  for (let i = 0; i < 3; i += 1) {
+    if (next[i] !== now[i]) return next[i] > now[i];
+  }
+  return false;
+}
+
 async function checkUpdate(silent = false) {
   if (updateChecking) return;
   updateChecking = true;
@@ -3269,12 +3371,13 @@ async function checkUpdate(silent = false) {
   if (button) button.classList.add('busy');
   try {
     const info = await invoke('mobile_check_update', { current: APP_VERSION });
-    if (!info.hasUpdate) {
+    if (!info.hasUpdate || !versionIsNewer(info.version, APP_VERSION)) {
       if (!silent) wall.hooks.hint(`已是最新版本 ${APP_VERSION}`);
       return;
     }
     pendingUpdate = info;
-    el('update-version').textContent = `v${info.version}`;
+    // 顺手把「当前版本」写在标题里：装没装上、跑的是哪一版，一眼就能看出来。
+    el('update-version').textContent = `v${info.version}（当前 v${APP_VERSION}）`;
     el('update-notes').textContent = info.notes || '有新版本可用。';
     el('update-status').textContent = info.size
       ? `安装包 ${(Number(info.size) / 1048576).toFixed(1)} MB`
@@ -4190,6 +4293,9 @@ function closeSheet() {
 }
 
 let panelDevice = null;
+// 面板请求序号：慢的 A 回来时如果已经打开了 B，A 的响应必须丢掉，
+// 否则标题是 B、控件是 A 的 siid/piid，点下去会把 A 的属性写到 B 上（审查报告 S5）。
+let panelSeq = 0;
 
 function panelStatus(message) {
   const status = el('panel-status');
@@ -4240,7 +4346,7 @@ function readonlyRow(property) {
   return row;
 }
 
-function renderProperty(device, property) {
+function renderProperty(device, property, homeId) {
   const writable = (property.access || []).includes('write');
   if (!writable) return readonlyRow(property);
 
@@ -4251,7 +4357,7 @@ function renderProperty(device, property) {
   label.textContent = propertyLabel(property);
 
   const invokeSet = (value) => invoke('mobile_set_property', {
-    homeId: currentHomeId,
+    homeId: homeId || currentHomeId,
     did: device.did,
     siid: property.siid,
     piid: property.piid,
@@ -4270,7 +4376,9 @@ function renderProperty(device, property) {
     toggle.append(knob);
     toggle.addEventListener('click', async () => {
       if (toggle.classList.contains('is-busy')) return;
-      const next = !on;
+      // 现值以最近一次成功回写为准：渲染时捕获的 on 只用于首屏，
+      // 用它取反会让「开→关」之后的每一次点击都发同一个值（审查报告 S6）。
+      const next = property.value !== true;
       toggle.classList.add('is-busy');
       try {
         await invokeSet(next);
@@ -4347,7 +4455,9 @@ function renderProperty(device, property) {
   return readonlyRow(property);
 }
 
-function renderPanel(panel) {
+// device/homeId 由 openPanel 捕获传进来，控件闭包不再读全局 panelDevice，
+// 防止渲染期间切了设备后把属性写到新设备上（审查报告 S5）。
+function renderPanel(panel, device, homeId) {
   const body = el('panel-body');
   body.replaceChildren();
   const readonly = [];
@@ -4366,7 +4476,7 @@ function renderPanel(panel) {
         readonly.push(property);
         continue;
       }
-      controls.push(renderProperty(panelDevice, property));
+      controls.push(renderProperty(device, property, homeId));
     }
     for (const action of service.actions || []) {
       if (action.unsupported_reason) continue;
@@ -4374,13 +4484,17 @@ function renderPanel(panel) {
       btn.type = 'button';
       btn.className = 'ctl-action';
       btn.textContent = isChinese(action.description) ? action.description : (action.description || action.name);
-      btn.disabled = !panelDevice?.online;
+      btn.disabled = !device?.online;
       btn.addEventListener('click', async () => {
+        if (panelDevice?.did !== device?.did) {
+          panelStatus('面板已切换，忽略这次动作。');
+          return;
+        }
         btn.disabled = true;
         try {
           await invoke('mobile_run_action', {
-            homeId: currentHomeId,
-            did: panelDevice.did,
+            homeId,
+            did: device.did,
             siid: action.siid,
             aiid: action.aiid,
             inputs: [],
@@ -4388,7 +4502,7 @@ function renderPanel(panel) {
         } catch (error) {
           panelStatus(`动作失败：${error?.message || error}`);
         } finally {
-          btn.disabled = !panelDevice?.online;
+          btn.disabled = !device?.online;
         }
       });
       controls.push(btn);
@@ -4421,6 +4535,7 @@ function renderPanel(panel) {
 }
 
 async function openPanel(device) {
+  const seq = ++panelSeq;
   panelDevice = device;
   el('panel-title').textContent = device.name || device.model;
   panelStatus('');
@@ -4435,8 +4550,10 @@ async function openPanel(device) {
     panelStatus('设备离线，当前状态可能不是最新；控制项不一定可下发。');
   }
   try {
-    const panel = await invoke('mobile_panel', { homeId: currentHomeId, did: device.did });
-    renderPanel(panel);
+    const homeId = currentHomeId;
+    const panel = await invoke('mobile_panel', { homeId, did: device.did });
+    if (seq !== panelSeq || panelDevice?.did !== device.did) return;
+    renderPanel(panel, device, homeId);
   } catch (error) {
     body.replaceChildren();
     panelStatus(`控制面板加载失败：${error?.message || error}`);
@@ -4446,6 +4563,7 @@ async function openPanel(device) {
 function closePanel() {
   el('panel').classList.add('hidden');
   panelDevice = null;
+  panelSeq += 1;
 }
 
 el('panel-close').addEventListener('click', closePanel);
@@ -5497,6 +5615,23 @@ el('provider-clear').addEventListener('click', () => {
 el('home').addEventListener('change', (event) => void loadHome(event.target.value, ''));
 el('logout').addEventListener('click', async () => {
   wall.close();
+  // 看板缓存与片段封面都是上一账号的设备和真实画面，退出时必须清干净，
+  // 否则换账号/换人用同一台手机会先看到别人的家庭（审查报告 S11）。
+  try {
+    localStorage.removeItem(DASH_CACHE_KEY);
+    localStorage.removeItem(THUMB_STORE_KEY);
+    localStorage.removeItem('mijia.mobile.current-home');
+    thumbStore.clear();
+  } catch {
+    /* 存储不可用时没有可清的东西 */
+  }
+  // 表单里的手机号、验证码、密码、联通 token 也不留在内存和输入框里。
+  for (const key of Object.keys(thirdForm)) thirdForm[key] = '';
+  document
+    .querySelectorAll<HTMLInputElement>('input[type="password"], textarea.third-token')
+    .forEach((input) => {
+      input.value = '';
+    });
   try {
     await invoke('mobile_logout');
   } catch {

@@ -385,6 +385,18 @@ async fn ensure_account(state: &Arc<HaierState>, account: Account) -> Result<Acc
         return Ok(account);
     }
     let next = api_refresh(&account).await?;
+    // 刷新是异步的：这期间可能已经登出或换了账号。已登出的账号不能靠一次迟到的
+    // 刷新把自己写回去、更不能落盘"复活"（审查报告 S9）。
+    let still_current = {
+        let inner = state.inner.lock().await;
+        inner
+            .account
+            .as_ref()
+            .is_some_and(|current| current.token == account.token)
+    };
+    if !still_current {
+        return Ok(next);
+    }
     save_account(&next);
     state.inner.lock().await.account = Some(next.clone());
     Ok(next)
@@ -429,6 +441,14 @@ async fn refresh_all(app: &AppHandle, state: &Arc<HaierState>) {
         });
     }
     let mut inner = state.inner.lock().await;
+    // 拉设备列表期间登出/换号了：这份清单属于旧账号，不能塞进当前状态。
+    if !inner
+        .account
+        .as_ref()
+        .is_some_and(|current| current.token == account.token)
+    {
+        return;
+    }
     inner.devices = devices;
     inner.error = None;
     drop(inner);
@@ -558,6 +578,19 @@ async fn gateway_loop(app: AppHandle, state: Arc<HaierState>) {
                 continue;
             }
         };
+        // 建连接是异步的：这期间可能已经登出或换了账号。旧账号的 WebSocket 装上去
+        // 会让人在「已登出」状态还能控制上一账号的热水器（审查报告 S9）。
+        let still_current = {
+            let inner = state.inner.lock().await;
+            inner
+                .account
+                .as_ref()
+                .is_some_and(|current| current.token == account.token)
+        };
+        if !still_current {
+            let _ = ws.close(None).await;
+            continue;
+        }
         let (sender, mut receiver) = mpsc::unbounded_channel::<(String, Value)>();
         {
             let mut inner = state.inner.lock().await;

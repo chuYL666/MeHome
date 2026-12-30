@@ -262,10 +262,15 @@ class MainActivity : TauriActivity() {
       return try {
         val resolver = activity.contentResolver
         val display = if (file.name.endsWith(".mp4", true)) file.name else "${file.name}.mp4"
+        val now = System.currentTimeMillis()
         val values = ContentValues().apply {
           put(MediaStore.Video.Media.DISPLAY_NAME, display)
           put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
           put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/MeHome")
+          // 把拍摄/添加时间补上：小米等 ROM 的相册按日期分栏，缺这两个字段的新视频
+          // 会被排到很后面甚至不显示，用户就以为「没进相册」。
+          put(MediaStore.Video.Media.DATE_ADDED, now / 1000)
+          put(MediaStore.Video.Media.DATE_TAKEN, now)
           put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -280,9 +285,12 @@ class MainActivity : TauriActivity() {
         }
         val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
         resolver.update(uri, done, null, null)
-        // 有些相册只认自己扫过的条目，写完再主动扫一次，保证「已保存」后面真能看到。
+        // 有些相册只认自己扫过的条目：扫的是相册里那份（DCIM/MeHome/xxx），不是应用私有目录那份。
         runCatching {
-          MediaScannerConnection.scanFile(activity, arrayOf(file.absolutePath), arrayOf("video/mp4"), null)
+          val galleryPath = android.os.Environment
+            .getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DCIM)
+            .absolutePath + "/MeHome/" + display
+          MediaScannerConnection.scanFile(activity, arrayOf(galleryPath, file.absolutePath), arrayOf("video/mp4", "video/mp4"), null)
         }
         "DCIM/MeHome/$display"
       } catch (error: Exception) {

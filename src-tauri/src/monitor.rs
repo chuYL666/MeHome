@@ -103,6 +103,10 @@ pub struct Registry {
     hints: Mutex<(String, Hints)>,
     closing: Mutex<Vec<Arc<AtomicBool>>>,
     background: Arc<AtomicBool>,
+    // 建组代次：create_members 要等旧 worker 退出最长 6 秒，这期间如果发生登出
+    // （stop_all）或又一次建组，本次建组必须作废，不能把刚被停掉的摄像头又拉起来
+    // （审查报告 S4）。
+    create_epoch: std::sync::atomic::AtomicU64,
 }
 #[derive(Default)]
 struct InitialGate {
@@ -488,6 +492,10 @@ impl Registry {
             h.1.clone()
         };
         let online = entries.values().filter(|e| e.device.online).count();
+        let epoch = self
+            .create_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
         let group = Arc::new(Group {
             id: uuid::Uuid::new_v4().to_string(),
             home,
@@ -530,6 +538,14 @@ impl Registry {
             }
             self.await_workers(workers, std::time::Duration::from_millis(6000))
                 .await;
+        }
+        // 等待旧 worker 退出期间可能已经登出或又发起了新的建组：这一组设备与
+        // 凭据已经过期，直接丢弃，别把画面拉起来。
+        if self.create_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch {
+            let workers = group.close();
+            self.await_workers(workers, std::time::Duration::from_millis(3000))
+                .await;
+            return Err(AppError::stale());
         }
         let mut active = self.active.lock().map_err(|_| AppError::stale())?;
         if let Some(old) = active.take() {
@@ -834,6 +850,10 @@ impl Registry {
             .unwrap_or_default()
     }
     pub fn stop_all(&self) -> Vec<Arc<AtomicBool>> {
+        // 登出/停墙时把「正在建组」的那次也一并作废：它还在等旧 worker 退出，
+        // 否则等完了会把同一个账号的摄像头又拉起来（审查报告 S4）。
+        self.create_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let workers = self
             .active
             .lock()

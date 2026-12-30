@@ -674,9 +674,12 @@ impl Control {
                         continue;
                     }
                     if enabled {
+                        // 上一次录制没正常收尾（会话抖动/端点没发停止）时先把它存下来，
+                        // 而不是回「正在录像。」把用户这次下载直接挡回去。
                         if self.recording.is_some() {
-                            Err(AppError::invalid("正在录像。"))
-                        } else {
+                            let _ = self.finish_recording();
+                        }
+                        {
                             (|| -> Result<Reply> {
                                 let lens = lens_id.unwrap_or(0);
                                 let lenses = super::profiles::lenses(&self.model);
@@ -797,11 +800,8 @@ impl Control {
                     offset,
                     speed,
                 } if caps.playback => {
-                    // 上一次下载如果没正常收尾，录制状态会留在这里，导致之后每次点片段都被
-                    // 「请先结束回看录像」挡回去。这里直接把它收掉再切回放，不让界面卡死。
-                    if self.recording.is_some() {
-                        let _ = self.finish_recording();
-                    }
+                    // 下载期间会跨段续播（一格只有一分钟），这里不能顺手把录制收掉，
+                    // 否则每次续播都只能得到几十秒的残片；真要结束由 Live / 停止录制来做。
                     if let Err(error) = validate_playback_speed(speed) {
                         let _ = request.reply.send(Err(error));
                         continue;
@@ -852,6 +852,8 @@ impl Control {
                     }
                 }
                 Operation::Live if caps.playback => {
+                    // 回直播意味着这次回放/下载收尾：把还没结束的录制存下来，别丢在内存里。
+                    let _ = self.finish_recording();
                     self.previous_playback = Some((self.playback_lens, self.playback_active));
                     self.playback_lens = None;
                     self.pending_speed = None;
@@ -1200,16 +1202,21 @@ impl Drop for Control {
     fn drop(&mut self) {
         // 会话被替换、重连或整体丢弃时，把还没收尾的录像收下来：即便前端没收到停止回执，
         // 文件也已经落到「录制」目录，可以按「最近录像」找回，不会整段白录。
+        // finish() 要 join 写盘线程，不能让它阻塞 tokio worker，交给独立线程做完。
         if let Some((writer, settings, _)) = self.recording.take() {
-            if let Ok(path) = writer.finish() {
-                let _ = settings.exports.register(
-                    &settings.home,
-                    settings.generation,
-                    &settings.did,
-                    path,
-                    "recording",
-                );
-            }
+            let _ = std::thread::Builder::new()
+                .name("camera-record-salvage".into())
+                .spawn(move || {
+                    if let Ok(path) = writer.finish() {
+                        let _ = settings.exports.register(
+                            &settings.home,
+                            settings.generation,
+                            &settings.did,
+                            path,
+                            "recording",
+                        );
+                    }
+                });
         }
     }
 }

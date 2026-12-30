@@ -7,11 +7,15 @@ const root = process.cwd(), errors = [];
 // 本地工作区不保留 .git（源码通过 REST 推送），此时改用等价的文件系统快照；
 // 排除项与 .gitignore 中已忽略的构建产物保持一致。
 const IGNORE_DIRS = new Set(['node_modules','.git','dist','target','.workbuddy','output','out','.next','artifacts','release-assets','research','deliverables','.tools','.cache','__pycache__','test-results','playwright-report']);
-const IGNORE_PATHS = ['website/demo/desktop','website/public/demo','src-tauri/gen','src-tauri/media-decoder','src-tauri/examples'];
-const IGNORE_FILE = /(?:^|\/)(?:\.env(?:\.|$)|next-env\.d\.ts$)|(?:\.(?:zip|exe|dll|pdb|log|tsbuildinfo|pfx|p12|key|pem|dpapi|apk|mp4|mobileprovision)$)/i;
+// 安卓工程（src-tauri/gen/android）里的 Gradle/Kotlin 是我们自己维护的源码，必须一起检查：
+// 以前整体排除，结果签名口令硬编码在 build.gradle.kts 里也查不出来。
+const IGNORE_PATHS = ['website/demo/desktop','website/public/demo','src-tauri/media-decoder','src-tauri/examples'];
+const IGNORE_FILE = /(?:^|\/)(?:\.env(?:\.|$)|next-env\.d\.ts$)|(?:\.(?:zip|exe|dll|pdb|log|tsbuildinfo|pfx|p12|key|pem|dpapi|apk|aab|jks|keystore|mp4|mobileprovision)$)/i;
 function walkFiles(dir, prefix, out){
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    // 符号链接（例如本地 src-tauri/target 指向别的 checkout）不是源码，直接跳过。
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) { if (!IGNORE_DIRS.has(entry.name)) walkFiles(path.join(dir,entry.name), rel, out); continue; }
     if (!entry.isFile() || IGNORE_PATHS.some(p=>rel===p||rel.startsWith(p+'/')) || IGNORE_FILE.test(rel)) continue;
     out.push(rel);
@@ -40,11 +44,13 @@ for (const name of names) {
   if (!fs.existsSync(name)) { fail(name, 'tracked file is missing'); continue; }
   if (fs.lstatSync(name).isSymbolicLink()) { fail(name, 'source symlinks are not distributed'); continue; }
   if (/^(?:research|deliverables|\.tools|dist|node_modules|artifacts|release-assets)\//.test(name) || /^src-tauri\/(?:target|examples)\//.test(name)) fail(name, 'private/generated material in source set');
-  if (/\.(?:apk|mp4|pfx|p12|key|pem|dpapi|mobileprovision|log)$/i.test(name) || /(?:^|\/)\.env(?:\.|$)/.test(name)) fail(name, 'private/exported file type in source set');
+  if (/\.(?:apk|aab|jks|keystore|mp4|pfx|p12|key|pem|dpapi|mobileprovision|log)$/i.test(name) || /(?:^|\/)\.env(?:\.|$)/.test(name)) fail(name, 'private/exported file type in source set');
   if (fs.statSync(name).size > 50 * 1024 * 1024) fail(name, 'file exceeds the source size budget');
-  if (!/\.(?:ts|rs|mjs|cjs|json|md|toml|yml|yaml|css|html|txt)$/.test(name) && !['README.md','LICENSE'].includes(name)) continue;
+  if (!/\.(?:ts|rs|mjs|cjs|json|md|toml|yml|yaml|css|html|txt|kts?|properties|xml|gradle)$/.test(name) && !['README.md','LICENSE'].includes(name)) continue;
   const text = fs.readFileSync(name, 'utf8');
   if (/(?:gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/.test(text)) fail(name, 'credential/private-key pattern; value omitted');
+  // 签名口令不许有源码兜底值：一旦写死，泄露的 keystore 就能签出同签名的冒充包。
+  if (/(?:storePassword|keyPassword|storePass|keyPass)\s*[=:]\s*["'][^"'\s]+["']/i.test(text)) fail(name, 'hardcoded signing password; value omitted');
   if (/[A-Za-z]:[\\/](?:Users|agent)[\\/](?!Public[\\/])/.test(text)) fail(name, 'personal absolute path; value omitted');
   if (/\.(?:ts|mjs|cjs)$/.test(name)) {
     for (const match of text.matchAll(/\b(?:from\s*|import\s*\(?\s*)['"](\.[^'"\n]+)['"]/g)) resolveReference(name, match[1]);

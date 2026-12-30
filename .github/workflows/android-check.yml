@@ -1,0 +1,52 @@
+name: Android check
+# 安卓分支以前完全没有 CI：不跑安卓 target 的 cargo check、不跑前端构建、
+# 不校验版本号与源码卫生，回归和版本漂移全靠人肉发现（审查报告 S13）。
+# 这里只做「能不能编、版本对不对、源码合不合规」的守门，出包发版仍在构建机上进行。
+on:
+  push:
+    branches: ['android-v*']
+  pull_request:
+    branches: ['android-v*']
+permissions:
+  contents: read
+concurrency:
+  group: android-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 安装 Android SDK 与 NDK
+        uses: android-actions/setup-android@v3
+      - name: 安装 NDK
+        run: sdkmanager --install "ndk;27.2.12479018" >/dev/null
+      - name: 依赖
+        run: npm ci
+      - name: 版本号一致性（含安卓 versionCode）
+        run: npm run version:check
+      - name: 源码卫生（凭据/硬编码口令/符号链接）
+        run: npm run source:check
+      - name: 前端（移动端产物）
+        run: npm run build:mobile
+      - name: Rust 单测与安卓 target 编译检查
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          export TAURI_CONFIG='{"identifier":"io.mijiadesktop.monitor","build":{"frontendDist":"../dist-mobile","devUrl":null,"beforeDevCommand":null,"beforeBuildCommand":null}}'
+          cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android --no-default-features --features mobile

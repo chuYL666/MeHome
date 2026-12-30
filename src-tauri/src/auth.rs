@@ -181,7 +181,7 @@ pub fn delete() -> Result<()> {
     CredentialStore::production()?.delete()
 }
 
-fn allowed_auth_url(url: &Url) -> bool {
+pub(crate) fn allowed_auth_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.port().is_none_or(|p| p == 443)
         && url.username().is_empty()

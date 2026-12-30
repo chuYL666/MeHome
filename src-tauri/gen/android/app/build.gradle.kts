@@ -14,6 +14,19 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// 签名口令绝不写进源码：优先读环境变量，其次读不入库的 keystore.properties，两者都没有就直接失败，
+// 免得弱口令兜底被拿去签出同签名的冒充包（审查报告 S1）。
+val signingProps = Properties().also { props ->
+    // 文件放在工程根（gen/android/keystore.properties），app 模块目录下也认一份。
+    val candidates = listOf(file("keystore.properties"), rootProject.file("keystore.properties"))
+    candidates.firstOrNull { it.isFile }?.inputStream()?.use { stream -> props.load(stream) }
+}
+
+fun signingValue(key: String, env: String): String =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: signingProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("缺少签名配置 $key：请设置环境变量 $env，或在 src-tauri/gen/android/keystore.properties 提供（该文件不入库）")
+
 android {
     compileSdk = 37
     namespace = "io.mijiadesktop.monitor"
@@ -27,10 +40,10 @@ android {
     }
     signingConfigs {
         create("mijia") {
-            storeFile = file(System.getenv("MIJIA_KEYSTORE") ?: "C:/AndroidDev/keystore/mijia.jks")
-            storePassword = System.getenv("MIJIA_STORE_PASS") ?: "mijia2026"
-            keyAlias = System.getenv("MIJIA_KEY_ALIAS") ?: "mijia"
-            keyPassword = System.getenv("MIJIA_KEY_PASS") ?: "mijia2026"
+            storeFile = file(signingValue("storeFile", "MIJIA_KEYSTORE"))
+            storePassword = signingValue("storePassword", "MIJIA_STORE_PASS")
+            keyAlias = signingValue("keyAlias", "MIJIA_KEY_ALIAS")
+            keyPassword = signingValue("keyPassword", "MIJIA_KEY_PASS")
         }
     }
     buildTypes {

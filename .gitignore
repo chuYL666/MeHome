@@ -2,7 +2,7 @@ node_modules/
 dist/
 artifacts/
 release-assets/
-src-tauri/target/
+src-tauri/target
 # 安卓工程只跟踪源码与配置；构建产物、生成代码、前端产物与原生库排除在外。
 src-tauri/gen/android/app/build/
 src-tauri/gen/android/.gradle/
@@ -25,6 +25,11 @@ deliverables/
 *.p12
 *.key
 *.pem
+# 签名与安装包一律不入库（审查报告 S1）
+*.jks
+*.keystore
+*.apk
+*.aab
 *.mobileprovision
 *.exe.WebView2/
 .DS_Store

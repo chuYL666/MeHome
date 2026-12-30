@@ -268,14 +268,19 @@ async fn exchange_sts(
 
 /// 网页登录回来的数据（location/ssecurity/nonce/userId/cUserId）换成正式会话。
 async fn credentials_from_web(data: &serde_json::Value) -> Result<Credentials> {
+    // 以前只要求 https 前缀，登录页被导向任意站点就能让程序替它发一次带 cookie 的请求。
+    // 这里复用 auth 的小米域名白名单。
     let location = data["location"]
         .as_str()
-        .filter(|value| value.starts_with("https://"))
+        .and_then(|value| reqwest::Url::parse(value).ok())
+        .filter(|url| auth::allowed_auth_url(url))
+        .map(|url| url.to_string())
         .ok_or_else(AppError::protocol)?;
+    // 后面的 exchange_sts 收 &str，这里直接给引用。
     let client = reqwest::Client::builder()
         .build()
         .map_err(AppError::network)?;
-    let (user_id, security, service_token, c_user_id) = exchange_sts(&client, location).await?;
+    let (user_id, security, service_token, c_user_id) = exchange_sts(&client, &location).await?;
     Ok(Credentials {
         user_id,
         security,
@@ -940,7 +945,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
         return Ok(info);
     }
     let response = client
-        .get("https://api.github.com/repos/chuYL666/mijia-win/releases?per_page=30")
+        .get("https://api.github.com/repos/chuYL666/MiHome-win/releases?per_page=30")
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -1289,6 +1294,10 @@ async fn mobile_web_login_finish(
     WEB_LOGIN_ACTIVE.store(false, Ordering::Relaxed);
     let text = decode_login_payload(&payload).ok_or_else(AppError::protocol)?;
     let data: serde_json::Value = serde_json::from_str(&text).map_err(|_| AppError::protocol())?;
+    // 回传必须对应一次进行中的登录：登出/取消之后、或没人发起登录时的 URL 回传一律不接受。
+    if state.inner.lock().await.login.is_none() {
+        return Err(AppError::stale());
+    }
     let credentials = credentials_from_web(&data).await?;
     auth::save(&credentials)?;
     let cloud = Arc::new(Cloud::new(credentials)?);
@@ -1357,7 +1366,9 @@ async fn mobile_poll_login(
         .map_err(|_| AppError::new("busy", "正在确认扫码结果，请稍候。", true))?;
     let result = attempt.poll().await?;
     let mut inner = state.inner.lock().await;
-    if inner.login.as_ref().is_some_and(|login| login.id != attempt_id) {
+    // 只有「这个 attempt 仍然是当前登录」才允许落盘：登出后 login 会变成 None，
+    // 旧扫码迟到的成功以前会照样写回账号（已登出还能自己登录回来）。
+    if !inner.login.as_ref().is_some_and(|login| login.id == attempt_id) {
         return Err(AppError::stale());
     }
     match result {
@@ -1393,9 +1404,11 @@ async fn mobile_poll_login(
 #[tauri::command]
 async fn mobile_logout(state: tauri::State<'_, MobileState>) -> Result<()> {
     state.registry.stop_all();
+    state.overview.lock().await.clear();
     let mut inner = state.inner.lock().await;
     inner.cloud = None;
     inner.login = None;
+    inner.password = None;
     inner.homes.clear();
     if let Ok(mut devices) = state.devices.write() {
         devices.clear();
@@ -1467,6 +1480,7 @@ async fn mobile_set_property(
         ));
     }
     let panel = state.specs.panel(&device).await?;
+    panel_writable(&panel, siid, piid, &value)?;
     cloud.write_panel_property(&panel, siid, piid, value).await?;
     Ok(())
 }
@@ -1491,9 +1505,81 @@ async fn mobile_run_action(
         ));
     }
     let panel = state.specs.panel(&device).await?;
+    panel_action_allowed(&panel, siid, aiid)?;
     Ok(cloud.panel_action(&panel, siid, aiid, inputs).await?)
 }
 
+/// 面板是唯一授权来源：旧面板、竞态或任意 invoke 都不能写面板里没有的属性，
+/// 也不能写只读属性、写错类型、超出范围或不在枚举里的值（审查报告 S10）。
+fn panel_writable(panel: &DevicePanel, siid: u32, piid: u32, value: &serde_json::Value) -> Result<()> {
+    let denied = || {
+        AppError::new(
+            "permissionDenied",
+            "这个控制项不在当前设备面板里，或不允许修改。",
+            false,
+        )
+    };
+    let property = panel
+        .services
+        .iter()
+        .find(|service| service.siid == siid)
+        .and_then(|service| service.properties.iter().find(|property| property.piid == piid))
+        .ok_or_else(denied)?;
+    if property.unsupported_reason.is_some() || !property.access.iter().any(|a| a == "write") {
+        return Err(denied());
+    }
+    match property.format.as_str() {
+        "bool" => {
+            if !value.is_boolean() {
+                return Err(denied());
+            }
+        }
+        "uint" | "int" => {
+            let number = value.as_i64().ok_or_else(denied)?;
+            if property.format == "uint" && number < 0 {
+                return Err(denied());
+            }
+            if let Some(range) = property.value_range.as_ref().filter(|range| range.len() >= 2) {
+                let number = number as f64;
+                if number < range[0] || number > range[1] {
+                    return Err(denied());
+                }
+            }
+        }
+        "string" => {
+            if !value.is_string() {
+                return Err(denied());
+            }
+        }
+        // float 与其它格式按云端校验走，不在这里卡死。
+        _ => {}
+    }
+    if let Some(list) = property.value_list.as_ref().filter(|list| !list.is_empty()) {
+        if !list.iter().any(|item| item.value == *value) {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
+/// 动作同理：aiid 必须是这个 siid 下的动作，且当前面板没有标记不支持。
+fn panel_action_allowed(panel: &DevicePanel, siid: u32, aiid: u32) -> Result<()> {
+    let denied = || {
+        AppError::new(
+            "permissionDenied",
+            "这个动作不在当前设备面板里。",
+            false,
+        )
+    };
+    panel
+        .services
+        .iter()
+        .find(|service| service.siid == siid)
+        .and_then(|service| service.actions.iter().find(|action| action.aiid == aiid))
+        .filter(|action| action.unsupported_reason.is_none())
+        .map(|_| ())
+        .ok_or_else(denied)
+}
 /// 清单内联快捷开关：返回每台设备主电源开关的定位信息与当前值。
 /// 找不到可内联开关的设备不返回，前端退化为点击进详情面板。
 #[derive(serde::Serialize)]
@@ -1694,10 +1780,19 @@ async fn mobile_overview(
 ) -> Result<OverviewView> {
     // 第三方清单每次按当前登录态实时追加，不能跟着 20 秒缓存一起变旧。
     let third_party = third_party_wall_devices(None).await;
+    // 先确认登录态并拿到账号，缓存键带上账号：20 秒缓存以前只按 homeId 存，
+    // 登出或换号后仍会把上一账号的设备清单交出去（审查报告 S12）。
+    let cloud = state.cloud().await?;
+    let account = cloud
+        .credentials
+        .view()
+        .user_id
+        .unwrap_or_else(|| "anonymous".into());
+    let cache_key = format!("{account}|{home_id}");
     // 20 秒内的清单直接复用：切页、点看板来回不用重新拉一遍云端设备表。
     if force != Some(true) {
         let cache = state.overview.lock().await;
-        if let Some((at, view)) = cache.get(&home_id) {
+        if let Some((at, view)) = cache.get(&cache_key) {
             if at.elapsed() < std::time::Duration::from_secs(20) {
                 let mut view = view.clone();
                 view.monitors.extend(third_party);
@@ -1705,7 +1800,6 @@ async fn mobile_overview(
             }
         }
     }
-    let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
     // 两组清单 + 共享设备目录并发取，避免串行三次往返。
     let (home_list, monitor_list, shared) = tokio::join!(
@@ -1734,7 +1828,7 @@ async fn mobile_overview(
     let mut view = OverviewView { devices, monitors };
     if let Ok(mut cache) = state.overview.try_lock() {
         cache.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_secs(120));
-        cache.insert(home_id, (std::time::Instant::now(), view.clone()));
+        cache.insert(cache_key, (std::time::Instant::now(), view.clone()));
     }
     view.monitors.extend(third_party);
     Ok(view)
