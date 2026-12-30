@@ -15,6 +15,10 @@ import { accountLabel, formatKwh, formatMoney, gridSummary, pickAccount, provide
 
 declare const __APP_VERSION__: string;
 
+// 模块跑起来就把启动兜底收起来（保留节点，界面异常时还能再显示）。
+window.__miHomeBooted = true;
+document.getElementById('boot-guard')?.style.setProperty('display', 'none');
+
 const POLL_INTERVAL = 120;
 /// 后端解码进程池一屏上限 25 路（camera_decode::MAX_WORKERS / MAX_PAGE_CAMERAS），
 /// 档位可以选到 36 格排布，但实际接入的设备不超过 25 路。
@@ -77,8 +81,17 @@ const screens = {
 let thirdScreenVisible = false;
 
 function show(name) {
+  if (!screens[name]) {
+    // 目标屏不存在时不要把所有屏都隐藏掉（那会留下一片纯背景色的“黑屏”）。
+    const reason = `未知界面 ${name}，已回到监控墙`;
+    window.__miHomeGuard?.(reason);
+    console.warn(reason);
+    name = screens.wall ? 'wall' : 'login';
+  }
   for (const key of Object.keys(screens)) {
-    screens[key].classList.toggle('hidden', key !== name);
+    const node = screens[key];
+    if (!node) continue;
+    node.classList.toggle('hidden', key !== name);
   }
   // 登录页/空态不显示主导航，只有进入监控、看板或第三方后才出现。
   const tabs = el('tabs');
@@ -90,6 +103,17 @@ function show(name) {
   }
   thirdScreenVisible = name === 'third';
 }
+
+// 看门狗：脚本跑起来了但一个界面都没露出来（全被隐藏或高度为 0）时，别留一片黑屏，
+// 强制回到监控墙并把原因写在屏幕顶部。
+window.setTimeout(() => {
+  const shown = [...document.querySelectorAll('.screen')].filter(
+    (node) => !node.classList.contains('hidden') && node.getBoundingClientRect().height > 40,
+  );
+  if (shown.length) return;
+  window.__miHomeGuard?.('界面没有显示出来，已强制回到监控墙');
+  show(screens.wall ? 'wall' : 'login');
+}, 8000);
 
 // 监控墙分屏档位：4 / 9 / 16 / 25 / 36，排布与桌面端一致。
 const PRESET_KEY = 'mijia.wall-preset.mobile';
@@ -110,8 +134,10 @@ function applyInsets() {
   const insets = window.__miHomeInsets;
   if (!insets || typeof insets.top !== 'number') return false;
   const root = document.documentElement;
-  root.style.setProperty('--inset-top', `${insets.top}px`);
-  root.style.setProperty('--inset-bottom', `${insets.bottom || 0}px`);
+  // 原生注入的像素值理论上就是状态栏高度；这里夹一下，宁可少留白也不要因为异常值把整屏内容推出视口。
+  const clamp = (value) => Math.max(0, Math.min(200, Number(value) || 0));
+  root.style.setProperty('--inset-top', `${clamp(insets.top)}px`);
+  root.style.setProperty('--inset-bottom', `${clamp(insets.bottom)}px`);
   return true;
 }
 

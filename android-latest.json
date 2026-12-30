@@ -1,10 +1,10 @@
 {
-  "version": "1.3.49",
-  "notes": "存储卡回放支持下载整段录像（直接保存原始码流，不重新编码，可分享到相册/微信）并为片段生成封面预览；九宫格支持翻页（4 路档位下多出来的摄像头可左右滑动或点箭头翻页）；单独打开摄像头后支持双指缩放与拖动；第三方智能新增萤石 EZVIZ 账号接入；深浅色跟随手机系统。",
-  "assetName": "mijia-android-1.3.49-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.49/mijia-android-1.3.49-arm64.apk",
-  "size": 15279752,
-  "sha256": "13566cb1d7761b38c6d8fded1ac3cab6b37b776d770872da4bed772365015318"
+  "version": "1.3.50",
+  "notes": "修复 1.3.49 打开黑屏：启动时屏幕顶部会直接显示版本号和失败原因，不再是一片纯黑没有提示；界面切换异常会自动回到监控墙。1.3.49 的回放下载、片段封面、九宫格翻页、放大页缩放、萤石账号与深浅色跟随系统全部保留。",
+  "assetName": "mijia-android-1.3.50-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.50/mijia-android-1.3.50-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.50/mijia-android-1.3.50-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.50/mijia-android-1.3.50-arm64.apk",
+  "size": 13146020,
+  "sha256": "e16d90da81d7abed8ace99d8f6a6d70b9ad4acd7744ebd4e4d88ae42c63692fe"
 }

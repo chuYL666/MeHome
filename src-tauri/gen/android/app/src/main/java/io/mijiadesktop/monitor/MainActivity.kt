@@ -140,11 +140,10 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
-    // 页面可能晚于 insets / 主题回调加载完成，恢复前台时补注入几次。
+    // 页面可能晚于 insets 回调加载完成，恢复前台时补注入几次。
+    // 主题不在这里注入：WebView 自己的 prefers-color-scheme 足够，页面加载期少一次脚本注入更稳。
     window.decorView.postDelayed({ applyInsetsScript() }, 300)
     window.decorView.postDelayed({ applyInsetsScript() }, 1200)
-    window.decorView.postDelayed({ pushTheme() }, 350)
-    window.decorView.postDelayed({ pushTheme() }, 1300)
   }
 
   /// WebView 的 prefers-color-scheme 在部分系统 WebView 上不跟随系统夜间模式，
