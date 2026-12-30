@@ -684,11 +684,13 @@ impl Control {
                                     return Err(AppError::invalid("请录制当前回看镜头。"));
                                 }
                                 let settings = request.recording.ok_or_else(AppError::stale)?;
-                                let mut recorder = mp4::Recorder::new(
-                                    &settings.path,
-                                    width.unwrap_or(0),
-                                    height.unwrap_or(0),
-                                )?;
+                                let (rec_width, rec_height) = (width.unwrap_or(0), height.unwrap_or(0));
+                                if rec_width < 16 || rec_height < 16 {
+                                    return Err(AppError::invalid(
+                                        "回放画面还没出图（拿不到画面尺寸），请等画面出来再点下载。",
+                                    ));
+                                }
+                                let mut recorder = mp4::Recorder::new(&settings.path, rec_width, rec_height)?;
                                 self.record_cache.seed(&mut recorder, lens, at_timestamp)?;
                                 self.recording = Some((
                                     super::record_writer::Writer::start(recorder)?,
@@ -791,11 +793,10 @@ impl Control {
                     offset,
                     speed,
                 } if caps.playback => {
+                    // 上一次下载如果没正常收尾，录制状态会留在这里，导致之后每次点片段都被
+                    // 「请先结束回看录像」挡回去。这里直接把它收掉再切回放，不让界面卡死。
                     if self.recording.is_some() {
-                        let _ = request
-                            .reply
-                            .send(Err(AppError::invalid("请先结束回看录像。")));
-                        continue;
+                        let _ = self.finish_recording();
                     }
                     if let Err(error) = validate_playback_speed(speed) {
                         let _ = request.reply.send(Err(error));

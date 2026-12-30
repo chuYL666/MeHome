@@ -1744,6 +1744,13 @@ body.tile-open .tabs { display: none !important; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 回放/下载失败留在工具条上，别只闪一下就没了 */
+.pb-toolinfo.warn { color: #D93025; font-weight: 600; }
+:root[data-theme="dark"] .pb-toolinfo.warn { color: #FF8A80; }
+@media (prefers-color-scheme: dark) {
+  .pb-toolinfo.warn { color: #FF8A80; }
+}
+.pb-diag { padding: 0 10px; font-size: 12px; }
 .pb-day {
   flex: none;
   display: flex;
@@ -1867,6 +1874,33 @@ body.tile-open .tabs { display: none !important; }
   text-decoration: none;
 }
 .pb-meta { font-size: 12px; color: var(--md-on-surface-variant); line-height: 16px; }
+/* 每格右下角的「下载这一分钟」角标：整格点播，这个键直接下这一段 */
+.pb-carddown {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(16, 18, 22, .58);
+  color: #FFFFFF;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.pb-carddown svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pb-carddown:active { background: rgba(16, 18, 22, .82); }
+.pb-thumb .pb-badge ~ .pb-carddown { top: 6px; }
 .pb-card.on .pb-thumb { outline: 2px solid var(--md-primary); outline-offset: 1px; }
 .pb-empty {
   grid-column: 1 / -1;

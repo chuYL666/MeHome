@@ -796,6 +796,12 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
             continue;
         }
         let asset_name = value["assetName"].as_str().unwrap_or("").to_owned();
+        // giteeUrl 给 1.3.53 及以后的新版客户端优先走码云直链；旧版不认识这个字段，
+        // 会继续用 mirrorUrl（GitHub），保证老用户这一跳也能正常下载。
+        let gitee_url = value["giteeUrl"]
+            .as_str()
+            .filter(|url| trusted_update_url(url))
+            .map(str::to_owned);
         let mirror_url = value["mirrorUrl"]
             .as_str()
             .filter(|url| trusted_update_url(url))
@@ -816,7 +822,7 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
                 .chars()
                 .take(600)
                 .collect(),
-            apk_url: Some(mirror_url),
+            apk_url: Some(gitee_url.unwrap_or(mirror_url)),
             pages_url: Some(pages_url),
             github_url: Some(github_url),
             size: value["size"].as_u64(),

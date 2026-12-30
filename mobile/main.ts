@@ -361,6 +361,9 @@ class Tile {
     this.gallerySaved = '';
     this.galleryError = '';
     this.fullNode = undefined;
+    // 回放/下载的纯文本诊断日志，出问题时可以一键复制发出来，不用连电脑抓 logcat。
+    this.pbLog = [];
+    this.toolError = '';
     this.playbackRebuildTimer = 0;
     this.waitingKeyframe = true;
     // 一路摄像头反复断流时，限制播放器重建次数；超过预算就停在黑屏 + 重试，
@@ -1555,6 +1558,20 @@ class Tile {
           card.classList.add('on');
           void this.startPlayback(clip, 0);
         });
+        // 每格右下角一个下载键：点哪一格就下哪一格这一分钟起的那段，不用先播放再点顶部下载。
+        const down = document.createElement('span');
+        down.className = 'pb-carddown';
+        down.setAttribute('role', 'button');
+        down.setAttribute('aria-label', `下载 ${clipRange(clip)} 这一段`);
+        down.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v8"/><path d="M8.6 10.2L12 13.6l3.4-3.4"/><path d="M6 17.4h12"/></svg>';
+        down.addEventListener('click', (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          for (const other of grid.children) other.classList.remove('on');
+          card.classList.add('on');
+          void this.startDownload(clip);
+        });
+        thumb.append(down);
         grid.append(card);
         entries.push({ clip, card });
       }
@@ -1580,10 +1597,20 @@ class Tile {
     });
     const toolInfo = document.createElement('span');
     toolInfo.className = 'pb-toolinfo';
+    const diag = document.createElement('button');
+    diag.type = 'button';
+    diag.className = 'pb-tool pb-diag';
+    diag.textContent = '诊断';
+    diag.title = '复制回放/下载的日志，出问题时发出来即可定位';
+    diag.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      void this.copyDiagnostics();
+    });
     this.toolsNode = tools;
     this.previewNode = preview;
     this.toolInfoNode = toolInfo;
-    tools.append(preview, toolInfo);
+    tools.append(preview, toolInfo, diag);
     this.paintTools();
     scroll.append(grid, empty, more);
     box.append(head, dayBar, timeline, tools, scroll);
@@ -1661,10 +1688,15 @@ class Tile {
     preview.textContent = this.thumbBusy ? '生成中…' : '生成预览';
     if (this.downloading) {
       info.textContent = `正在下载回放 ${Math.round(this.downloadProgress * 100)}%`;
+      info.classList.remove('warn');
+    } else if (this.toolError) {
+      info.textContent = this.toolError;
+      info.classList.add('warn');
     } else if (this.downloadSaved) {
       info.textContent = `已保存 ${this.downloadSaved}`;
     } else {
       info.textContent = '';
+      info.classList.remove('warn');
     }
     let share = this.toolsNode.querySelector('.pb-share');
     if (this.downloadSaved && !this.downloading) {
@@ -1708,6 +1740,8 @@ class Tile {
     this.downloadSaved = '';
     this.paintDownload();
     this.paintTools();
+    this.toolError = '';
+    this.pbNote(`开始下载 start=${clip.start} channel=${clip.channel ?? 0}`);
     try {
       flash('正在下载存储卡回放…');
       await this.startPlayback(clip, 0);
@@ -1716,12 +1750,17 @@ class Tile {
       await this.waitFirstFrame(12000);
       await wait(600);
       const video = this.video;
+      if (!video || !video.videoWidth) {
+        throw new Error('回放画面还没出图，下载没开始（等画面出来再点一次）');
+      }
+      this.pbNote(`画面已出图 ${video.videoWidth}x${video.videoHeight}`);
       const file = await this.recordHook(true, {
         width: video?.videoWidth || 0,
         height: video?.videoHeight || 0,
         lensId: this.lens,
       });
       if (!file) throw new Error('录像未能开始');
+      this.pbNote(`后端开始录制 ${file.fileName || ''}`);
       await video?.play?.().catch(() => {});
       // 让 remux 先拿到关键帧再开始计时，成品才不会比预期短一截。
       await wait(1200);
@@ -1739,7 +1778,11 @@ class Tile {
         await wait(300);
       }
     } catch (error) {
-      flash(`下载回放：${error?.message || error}`);
+      const reason = `${error?.message || error}`;
+      this.pbNote(`下载失败：${reason}`);
+      this.toolError = `下载失败：${reason}`;
+      this.paintTools();
+      flash(`下载回放：${reason}`);
     }
     await this.stopDownload();
   }
@@ -1752,6 +1795,7 @@ class Tile {
     try {
       const file = await this.recordHook?.(false, {});
       this.downloadSaved = file?.fileName || '';
+      this.pbNote(`结束录制 ${this.downloadSaved || '无文件'}`);
       if (this.downloadSaved) {
         // 下载完直接写系统相册，用户在相册/微信里就能看到，不用再点分享。
         this.gallerySaved = '';
@@ -1768,7 +1812,10 @@ class Tile {
       else if (this.gallerySaved) flash(`已存到相册：${this.gallerySaved}`);
       else flash(`回放已下载，但写入相册失败：${this.galleryError || '未知原因'}`);
     } catch (error) {
-      flash(`保存回放失败：${error?.message || error}`);
+      const reason = `${error?.message || error}`;
+      this.pbNote(`保存回放失败：${reason}`);
+      this.toolError = `保存失败：${reason}`;
+      flash(`保存回放失败：${reason}`);
     }
     this.paintTools();
   }
@@ -1858,8 +1905,31 @@ class Tile {
     this.root.style.setProperty('--pb-top', `${top}px`);
   }
 
+  pbNote(text) {
+    const stamp = new Date().toTimeString().slice(0, 8);
+    this.pbLog.push(`${stamp} ${text}`);
+    if (this.pbLog.length > 120) this.pbLog.shift();
+  }
+
+  pbDiagnostics() {
+    const head = `摄像头 ${this.device?.name || ''} / ${this.device?.did || ''}\n播放支持=${this.playbackSupported} 回放模式=${this.playbackMode} 已录制=${this.downloading}`;
+    return [head, ...this.pbLog].join('\n');
+  }
+
+  async copyDiagnostics() {
+    const text = this.pbDiagnostics();
+    try {
+      await navigator.clipboard.writeText(text);
+      flash('回放诊断日志已复制，可以直接粘出来');
+    } catch {
+      window.alert(text);
+    }
+  }
+
   async startPlayback(clip, offset = 0) {
     if (!this.playHook) return;
+    this.pbNote(`点片段 start=${clip.start} channel=${clip.channel ?? 0} dur=${clip.duration} offset=${offset}`);
+    this.toolError = '';
     // 换到别的片段就把没结束的下载收尾，否则录的是半截另一段。
     if (this.downloading && clip !== this.activeClip) await this.stopDownload();
     this.activeClip = clip;
@@ -1889,6 +1959,7 @@ class Tile {
     this.rebuildPlayer(true);
     try {
       await this.playHook(clip, offset);
+      this.pbNote('回放命令已下发');
       // 画面出第一帧后抓一张当这段的封面，回放网格下次就能显示缩略图。
       void this.captureClipThumbnail(clip);
       this.setRecLabel('直播', '点一下回到实时画面');
@@ -1916,7 +1987,12 @@ class Tile {
         }
       }, 10000);
     } catch (error) {
-      this.setState('error', `回放失败：${error?.message || error}`);
+      const reason = `${error?.message || error}`;
+      this.pbNote(`回放失败：${reason}`);
+      this.toolError = `回放失败：${reason}`;
+      this.paintTools();
+      flash(`回放失败：${reason}`);
+      this.setState('error', `回放失败：${reason}`);
     }
   }
 
