@@ -364,6 +364,9 @@ class Tile {
     // 批量生成封面时临时放开播放器重建预算，否则连切 5 段就会被判成「画面反复中断」。
     this.thumbBurst = false;
     this.thumbBusy = false;
+    // 自动生成预览：谁在驱动起播、以及去抖定时器。
+    this.thumbDriving = false;
+    this.autoThumbTimer = 0;
     this.gridEntries = [];
     this.toolsNode = undefined;
     this.toolInfoNode = undefined;
@@ -1593,6 +1596,8 @@ class Tile {
       }
       more.classList.toggle('hidden', rows.length <= shown);
       scroll.scrollTop = keepTop;
+      // 列表换了（进回放、切日期、显示更多）就自动补这一屏的封面。
+      this.scheduleAutoThumbs();
     };
     this.paintClips = () => {
       drawTimeline();
@@ -1760,7 +1765,13 @@ class Tile {
   /// 下载 = 从头播这一整段，同时让后端把码流直接 remux 成 mp4 落盘。
   /// 和桌面端同一套路：不重新编码，画质无损，也不用在手机上开编码器。
   async startDownload(clip) {
-    if (this.downloading || this.thumbBusy || !this.recordHook) return;
+    if (this.downloading || !this.recordHook) return;
+    if (this.thumbBusy) {
+      // 用户明确要下载，自动预览让路，别占着通道让它一直转圈。
+      this.thumbBusy = false;
+      this.thumbBurst = false;
+      await wait(150);
+    }
     this.downloading = true;
     const token = (this.downloadToken = (this.downloadToken || 0) + 1);
     const alive = () => this.downloading && this.downloadToken === token;
@@ -1943,18 +1954,21 @@ class Tile {
   /// 给当前屏幕里还没有封面的片段各抓一张预览。
   /// 存储卡录像没有服务端缩略图，只能逐段起播抓帧：一次只做一屏、串行进行，
   /// 中途用户点别的片段或开始下载就让位，避免两路切流撞在一起。
-  async generateThumbs() {
+  async generateThumbs(auto = false) {
     if (this.thumbBusy || this.downloading) return;
     const pending = this.visibleClips().filter(
       (clip) => !thumbStore.has(thumbKey(this.device.did, this.lens, clip.start)),
     );
     if (!pending.length) {
-      flash('当前屏幕的片段都有预览了');
+      // 自动模式是后台补图，没有可补的就安静收工，不打扰用户。
+      if (!auto) flash('当前屏幕的片段都有预览了');
       return;
     }
     const resume = this.playbackMode ? this.activeClip : undefined;
     this.thumbBusy = true;
     this.thumbBurst = true;
+    this.thumbDriving = true;
+    if (auto) this.pbNote(`自动生成预览 ${pending.length} 段`);
     this.paintTools();
     this.paintDownload();
     let done = 0;
@@ -1965,7 +1979,7 @@ class Tile {
         await this.waitFirstFrame(6000);
         await this.captureClipThumbnail(clip, true);
         done += 1;
-        flash(`正在生成预览 ${done}/${pending.length}`);
+        if (!auto) flash(`正在生成预览 ${done}/${pending.length}`);
         this.paintTools();
       }
     } catch (error) {
@@ -1973,12 +1987,34 @@ class Tile {
     } finally {
       this.thumbBusy = false;
       this.thumbBurst = false;
+      this.thumbDriving = false;
       this.paintTools();
       this.paintDownload();
       if (this.downloading) return;
       if (resume && this.playbackMode) void this.startPlayback(resume, 0);
       else if (this.playbackMode) void this.togglePlayback();
     }
+  }
+
+  /// 自动补预览：进入回放页、切换日期、往下滚到新片段时，等 0.6 秒没有新动作
+  /// 就给当前屏幕里还没封面的片段各抓一张，用户不用再点「生成预览」。
+  scheduleAutoThumbs() {
+    if (!this.playbackSupported || this.destroyed) return;
+    if (this.autoThumbTimer) clearTimeout(this.autoThumbTimer);
+    this.autoThumbTimer = window.setTimeout(() => {
+      this.autoThumbTimer = 0;
+      void this.autoThumbs();
+    }, 600);
+  }
+
+  async autoThumbs() {
+    if (this.destroyed || this.downloading || this.thumbBusy) return;
+    if (!this.clipsNode || !this.clipsNode.isConnected) return;
+    const pending = this.visibleClips().filter(
+      (clip) => !thumbStore.has(thumbKey(this.device.did, this.lens, clip.start)),
+    );
+    if (!pending.length) return;
+    await this.generateThumbs(true);
   }
 
   /// 网格里当前滚动到屏幕内的片段（最多 8 个），用于「生成预览」。
@@ -2029,6 +2065,13 @@ class Tile {
 
   async startPlayback(clip, offset = 0) {
     if (!this.playHook) return;
+    if (this.thumbBusy && !this.thumbDriving) {
+      // 用户自己点了别的段：先把自动生成预览停掉，别两边抢同一路码流。
+      this.thumbBusy = false;
+      this.thumbBurst = false;
+      this.paintTools();
+      this.paintDownload();
+    }
     this.pbNote(`点片段 start=${clip.start} channel=${clip.channel ?? 0} dur=${clip.duration} offset=${offset}`);
     this.toolError = '';
     // 换到别的片段就把没结束的下载收尾，否则录的是半截另一段。
@@ -3345,6 +3388,16 @@ const wall = new Wall({
 });
 
 let pendingUpdate = null;
+// 「跳过这个版本」：只认版本号，同一个版本不再打扰；装了更高版本自然又会提示。
+const SKIPPED_VERSION_KEY = 'mijia.mobile.skipped-update';
+
+function skippedVersion() {
+  try {
+    return localStorage.getItem(SKIPPED_VERSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 let updateChecking = false;
 
 // 后端已经比过版本，这里再兜一层：万一清单源里混进「与当前同版本」的条目
@@ -3371,6 +3424,10 @@ async function checkUpdate(silent = false) {
   if (button) button.classList.add('busy');
   try {
     const info = await invoke('mobile_check_update', { current: APP_VERSION });
+    if (info.hasUpdate && info.version && info.version === skippedVersion()) {
+      if (!silent) wall.hooks.hint(`已跳过 v${info.version}，要装的话可在浏览器里直接下载`);
+      return;
+    }
     if (!info.hasUpdate || !versionIsNewer(info.version, APP_VERSION)) {
       if (!silent) wall.hooks.hint(`已是最新版本 ${APP_VERSION}`);
       return;
@@ -3448,6 +3505,17 @@ async function installPendingUpdate() {
 
 el('update').addEventListener('click', () => void checkUpdate(false));
 el('update-later').addEventListener('click', () => el('update-mask').classList.add('hidden'));
+el('update-skip').addEventListener('click', () => {
+  if (pendingUpdate?.version) {
+    try {
+      localStorage.setItem(SKIPPED_VERSION_KEY, pendingUpdate.version);
+    } catch {
+      /* 存储不可用时只跳过这一次 */
+    }
+    wall.hooks.hint(`已跳过 v${pendingUpdate.version}，不再提示这个版本`);
+  }
+  el('update-mask').classList.add('hidden');
+});
 el('update-mask').addEventListener('click', (event) => {
   if (event.target === el('update-mask')) el('update-mask').classList.add('hidden');
 });

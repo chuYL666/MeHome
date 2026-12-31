@@ -1,11 +1,11 @@
 {
-  "version": "1.3.57",
-  "notes": "这版把「点哪格下哪格那 1 分钟」真正做到了：本段播完就自动续播下一段（最多 4 段），录制不中断，不再只得到 7/14/36 秒的残片；成品统一写进相册 DCIM/MeHome 并触发媒体扫描，停止时拿不到文件名也会按最近录像找回。同时按审查报告把安全检查补上：签名口令不再有源码兜底、安卓凭据改 AES-256-GCM 信封加密并关闭备份、登出后迟到的登录/刷新/建组一律作废、看板缓存按账号隔离、对讲开麦与下载取消加代次、面板请求加序号并让控件只认打开时的设备、布尔开关点击读现值、移动端写属性按面板校验 siid/piid/aiid 与值域、海尔网关登出后不再复活旧账号。检查更新同版本不再弹窗，标题会写明「当前 v…」。",
-  "assetName": "mijia-android-1.3.57-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.57/mijia-android-1.3.57-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.57/mijia-android-1.3.57-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.57/mijia-android-1.3.57-arm64.apk",
-  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.57/mijia-android-1.3.57-arm64.apk",
-  "size": 13403020,
-  "sha256": "c140248f94a6b6a1e1bd1f82021969b460eb2c62fe639faaae302dbd3a047a05"
+  "version": "1.3.58",
+  "notes": "回放里的每一格不用再点「生成预览」：进入存储卡回放、切换日期或往下滚到新片段，松手 0.6 秒就自动给当前屏幕还没有封面的片段抓图（一屏最多 8 段、串行进行），点某段或点「下载这一分钟」时自动预览立刻让路。检查更新新增「跳过这个版本」，同一条提示不再反复弹；弹窗标题写明「当前 v…」，一眼看出手机里跑的是哪一版。",
+  "assetName": "mijia-android-1.3.58-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
+  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
+  "size": 13403412,
+  "sha256": "7c296f92f50ee12668a80ccc33995dd1b06dcbd1f4e18625f411955c967476cd"
 }
