@@ -202,9 +202,16 @@ fn save_account(account: &Account) {
     }
 }
 
-fn clear_account() {
-    if let Some(path) = account_path() {
-        let _ = std::fs::remove_file(path);
+/// 删除落盘的账号文件。失败必须让调用方知道：删不掉却显示「已退出」，
+/// 重启后凭据还在、又自动登录回来，用户会以为登出没生效。
+fn clear_account() -> std::result::Result<(), String> {
+    let Some(path) = account_path() else {
+        return Ok(());
+    };
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -993,6 +1000,8 @@ pub async fn xiaoyi_qr_poll(app: AppHandle, state: tauri::State<'_, Arc<XiaoyiSt
 #[tauri::command]
 pub async fn xiaoyi_logout(app: AppHandle, state: tauri::State<'_, Arc<XiaoyiState>>) -> Result<XiaoyiSnapshot, String> {
     let state: Arc<XiaoyiState> = state.inner().clone();
+    // 先删落盘凭据：删不掉就直接报错，避免清完内存后留个会自己复活的账号文件。
+    clear_account().map_err(|error| format!("退出登录失败：{error}"))?;
     {
         let mut inner = state.inner.lock().await;
         inner.account = None;
@@ -1005,7 +1014,6 @@ pub async fn xiaoyi_logout(app: AppHandle, state: tauri::State<'_, Arc<XiaoyiSta
         inner.pending_qr = None;
         inner.sms_sent = false;
     }
-    clear_account();
     emit(&app);
     {
         let snapshot = state.inner.lock().await.snapshot();

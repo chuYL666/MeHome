@@ -27,6 +27,9 @@ export function climateCandidate(device:Device):boolean{
  return /sensor|weather|hygro|thermo|temphum|temp-humidity|air-conditioner|airconditioner|acpartner|purifier|humidifier|heater/i.test(`${device.model} ${device.specType??''}`);
 }
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
+/** 上一轮概览条聚光动的实例：看板每 15 秒整体重建，替换前必须先 destroy，
+ *  否则每次重建都会多留一个 document 监听 + 一个 ResizeObserver，常驻数天会积累上万。 */
+let overviewSpotlight:{sync:()=>void;destroy:()=>void}|undefined;
 /** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。
  *  只留 3 天（2160 个桶）+ 余量，曲线用不到更早的点，存着只占配额。 */
 const BUCKET=2*60*1000;
@@ -1033,7 +1036,8 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  section.append(overview);
  // 五张概览卡片：悬停时蓝紫聚光落到当前卡片，顶部指示条与光锥顶端等宽跟随，移开鼠标即收起。
  if(openSheetTitle)overview.querySelector<HTMLButtonElement>(`[data-focus-key="dashboard-chip-${openSheetTitle}"]`)?.classList.add('is-selected');
- attachOverviewSpotlight(overview,'button.dashboard-chip');
+ overviewSpotlight?.destroy();
+ overviewSpotlight=attachOverviewSpotlight(overview,'button.dashboard-chip');
  // 清单开着的时候，设备列表一刷新就按新数据重开一次：摄像头掉线了，
  // 清单不能还写着「在线」。滚动位置保留，用户看不出换过。
  if(openSheetTitle){

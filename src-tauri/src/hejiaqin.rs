@@ -304,9 +304,16 @@ fn save_account(account: &Account) {
     }
 }
 
-fn clear_account() {
-    if let Some(path) = account_path() {
-        let _ = std::fs::remove_file(path);
+/// 删除落盘的账号文件。失败必须让调用方知道：删不掉却显示「已退出」，
+/// 重启后凭据还在、又自动登录回来，用户会以为登出没生效。
+fn clear_account() -> std::result::Result<(), String> {
+    let Some(path) = account_path() else {
+        return Ok(());
+    };
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -663,15 +670,20 @@ async fn ensure_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Strin
         if !worth.is_empty() {
             account.worth_cloud_user_id = worth;
         }
-        {
+        // 网络往返期间账号可能已被登出或换号：只有账号没变才写回内存并落盘，
+        // 否则旧会话的令牌会把已删除的凭据重新写出去。
+        let adopted = {
             let mut inner = state.inner.lock().await;
-            if inner
-                .account
-                .as_ref()
-                .is_some_and(|current| current.phone == account.phone)
-            {
+            let same = inner.account.as_ref().is_some_and(|current| {
+                current.phone == account.phone && current.jsessionid == account.jsessionid
+            });
+            if same {
                 inner.account = Some(account.clone());
             }
+            same
+        };
+        if !adopted {
+            return Err("账号已变更，本次令牌刷新已放弃。".to_string());
         }
         save_account(&account);
     }
@@ -695,15 +707,19 @@ async fn refresh_video_token(state: &Arc<HejiaqinState>) -> Result<Account, Stri
     if !worth.is_empty() {
         account.worth_cloud_user_id = worth;
     }
-    {
+    // 同上：账号在刷新期间变了就不写回，也不落盘。
+    let adopted = {
         let mut inner = state.inner.lock().await;
-        if inner
-            .account
-            .as_ref()
-            .is_some_and(|current| current.phone == account.phone)
-        {
+        let same = inner.account.as_ref().is_some_and(|current| {
+            current.phone == account.phone && current.jsessionid == account.jsessionid
+        });
+        if same {
             inner.account = Some(account.clone());
         }
+        same
+    };
+    if !adopted {
+        return Err("账号已变更，本次令牌刷新已放弃。".to_string());
     }
     save_account(&account);
     Ok(account)
@@ -2071,6 +2087,8 @@ pub async fn hejiaqin_logout(
     state: tauri::State<'_, Arc<HejiaqinState>>,
 ) -> Result<HejiaqinSnapshot, String> {
     let state: Arc<HejiaqinState> = state.inner().clone();
+    // 先删落盘凭据：删不掉就直接报错，避免清完内存后留个会自己复活的账号文件。
+    clear_account().map_err(|error| format!("退出登录失败：{error}"))?;
     {
         let mut inner = state.inner.lock().await;
         inner.account = None;
@@ -2082,7 +2100,6 @@ pub async fn hejiaqin_logout(
         inner.pending_phone = None;
     }
     *state.wp_session.lock().await = None;
-    clear_account();
     emit(&app);
     let snapshot = state.inner.lock().await.snapshot();
     Ok(snapshot)

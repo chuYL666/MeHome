@@ -82,6 +82,15 @@ jobs:
           node scripts/check-developer-mode.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check-component-library.mjs
+      - name: Audit npm dependencies (advisory, not blocking)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+      - name: Clippy (advisory, not blocking)
+        continue-on-error: true
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+      - name: Run Rust tests for every target (advisory until the bin layer is green)
+        continue-on-error: true
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --target ${{ matrix.target }}
       - name: Run offline Rust regressions
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target ${{ matrix.target }}
       - name: Compile Rust source and retained test sources without running tests

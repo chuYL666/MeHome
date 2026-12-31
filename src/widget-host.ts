@@ -284,6 +284,9 @@ class MonitorCard {
  private dead=false;private regionFrame=0;private regionKey='';private regionBusy=false;private regionDirty=false;private regionEpoch=0;private regionAttempts=0;private regionRetry?:ReturnType<typeof setTimeout>;
  private drag:WidgetDrag;private kindValue?:'move'|'resize';private sequence=-1;private preview=false;
  private tile?:Tile;private connection?:MonitorConnection;private observer?:MutationObserver;
+ /** 卡片外壳注册的 document/window 监听与 500ms 悬停回收定时器：统一由这个控制器回收，
+  *  固定/取消一张卡不能永久多留一个定时器和三个监听。 */
+ private shellAbort?:AbortController;private hoverTimer?:ReturnType<typeof setInterval>;
  private catalog:MonitorCatalogDevice[]=[];private generation?:number;private quality?:string;private openKey='';private pendingOpen=false;
  alwaysOnTop=false;private lockBusy=false;
  constructor(readonly id:string){this.root.dataset.widgetId=id;this.drag=new WidgetDrag(id);this.root.append(this.surface);root.append(this.root);}
@@ -358,10 +361,16 @@ class MonitorCard {
   card.addEventListener('pointerenter',()=>card.classList.add('is-hovering'));
   card.addEventListener('pointerleave',()=>card.classList.remove('is-hovering'));
   card.addEventListener('pointercancel',()=>card.classList.remove('is-hovering'));
-  document.addEventListener('pointerdown',event=>{if(!card.contains(event.target as Node))card.classList.remove('is-hovering');},true);
-  window.addEventListener('blur',()=>card.classList.remove('is-hovering'));
-  document.addEventListener('mouseleave',()=>card.classList.remove('is-hovering'));
-  window.setInterval(settleHover,500);
+  this.shellAbort?.abort();
+  const shell=new AbortController();
+  this.shellAbort=shell;
+  const {signal}=shell;
+  document.addEventListener('pointerdown',event=>{if(!card.contains(event.target as Node))card.classList.remove('is-hovering');},{capture:true,signal});
+  window.addEventListener('blur',()=>card.classList.remove('is-hovering'),{signal});
+  document.addEventListener('mouseleave',()=>card.classList.remove('is-hovering'),{signal});
+  if(this.hoverTimer)clearInterval(this.hoverTimer);
+  const timer=window.setInterval(()=>{if(!card.isConnected){window.clearInterval(timer);return;}settleHover();},500);
+  this.hoverTimer=timer;
   this.drag.bind(card,report);this.surface.replaceChildren(card);this.root.replaceChildren(this.surface);
  }
  private teardownStream(){
@@ -486,7 +495,7 @@ class MonitorCard {
    }).finally(()=>{this.regionBusy=false;if(this.regionDirty)this.scheduleRegions();});
   });
  }
- dispose(){this.dead=true;this.shown=false;++this.regionEpoch;clearTimeout(this.regionRetry);cancelAnimationFrame(this.regionFrame);this.observer?.disconnect();this.observer=undefined;this.teardownStream();if(menu?.dataset.widgetId===this.id)closeMenu();this.drag.dispose();this.root.remove();}
+ dispose(){this.dead=true;this.shown=false;++this.regionEpoch;clearTimeout(this.regionRetry);cancelAnimationFrame(this.regionFrame);this.observer?.disconnect();this.observer=undefined;this.shellAbort?.abort();this.shellAbort=undefined;if(this.hoverTimer)clearInterval(this.hoverTimer);this.hoverTimer=undefined;this.teardownStream();if(menu?.dataset.widgetId===this.id)closeMenu();this.drag.dispose();this.root.remove();}
 }
 
 /** 数据看板卡片的右键/标题菜单：四张看板直接切换，另有卡片大小、立即刷新和取消固定。 */

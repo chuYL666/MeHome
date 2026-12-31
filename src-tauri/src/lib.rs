@@ -27,11 +27,93 @@ mod hejiaqin_wall;
 mod unicom;
 mod unicom_wall;
 
+/// 单份探测日志的上限：写满就只留最后一半，避免常驻数月后日志无限膨胀、
+/// 「复制诊断」一次读回几十 MB。
+const PROBE_LOG_LIMIT: u64 = 1024 * 1024;
+/// 读回前端时最多给的字节数（512KB），超长只取尾部。
+const PROBE_LOG_READ_LIMIT: usize = 512 * 1024;
+
+/// 源头脱敏：手机号、超长令牌串、6 位验证码在写日志时就直接打码。
+/// 「复制诊断」的按钮文案就是「直接粘给助手」，日志原文里不该带可冒用的凭证。
+fn redact_probe_line(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch.is_ascii_digit() {
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            let run = &chars[start..index];
+            if run.len() >= 11 {
+                out.push_str(&run[..3].iter().collect::<String>());
+                out.push_str("****");
+                out.push_str(&run[run.len() - 4..].iter().collect::<String>());
+            } else if run.len() == 6 {
+                out.push_str("<code>");
+            } else {
+                out.extend(run);
+            }
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
+            let start = index;
+            let mut digits = 0usize;
+            while index < chars.len() {
+                let next = chars[index];
+                if next.is_ascii_alphanumeric() || next == '-' || next == '_' || next == '.' {
+                    if next.is_ascii_digit() {
+                        digits += 1;
+                    }
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            let run = &chars[start..index];
+            // 24 位以上、且数字字母混合的串基本就是 token / 签名 / 会话号。
+            if run.len() >= 24 && digits > 0 {
+                out.push_str("<hidden>");
+            } else {
+                out.extend(run);
+            }
+            continue;
+        }
+        out.push(ch);
+        index += 1;
+    }
+    out
+}
+
+/// 日志超过上限时只保留尾部一半（约 512KB），一次性截断，避免每行都做一遍 IO。
+fn rotate_probe_log(path: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() <= PROBE_LOG_LIMIT {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let keep = (bytes.len() / 2).max(1);
+    let mut tail = &bytes[bytes.len() - keep..];
+    // 从换行处切开，别把一行 UTF-8 从中间截断。
+    if let Some(position) = tail.iter().position(|byte| *byte == b'\n') {
+        tail = &tail[(position + 1).min(tail.len())..];
+    }
+    let _ = crate::app_settings::atomic_write(path, tail);
+}
+
 /// 往某个第三方通道的探测日志追加一行纯文本，界面上的「复制诊断」会整段读走。
 pub fn third_party_log(channel: &str, line: &str) {
     let Ok(dir) = crate::app_settings::directory() else {
         return;
     };
+    let path = dir.join(format!("{channel}-probe.log"));
+    rotate_probe_log(&path);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|span| span.as_secs())
@@ -39,10 +121,11 @@ pub fn third_party_log(channel: &str, line: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(format!("{channel}-probe.log")))
+        .open(&path)
     {
         use std::io::Write;
-        let _ = file.write_all(format!("[{stamp}] {line}\n").as_bytes());
+        let text = redact_probe_line(line);
+        let _ = file.write_all(format!("[{stamp}] {text}\n").as_bytes());
     }
 }
 
@@ -65,7 +148,16 @@ fn third_party_probe_log(provider: String) -> String {
         "hejiaqin" => "hejiaqin-device-probe.log".to_string(),
         other => format!("{other}-probe.log"),
     };
-    std::fs::read_to_string(dir.join(file)).unwrap_or_default()
+    // 只读尾部并限制大小：日志再长也不会把整文件塞进剪贴板。
+    let Ok(bytes) = std::fs::read(dir.join(file)) else {
+        return String::new();
+    };
+    let tail = if bytes.len() > PROBE_LOG_READ_LIMIT {
+        &bytes[bytes.len() - PROBE_LOG_READ_LIMIT..]
+    } else {
+        &bytes[..]
+    };
+    String::from_utf8_lossy(tail).into_owned()
 }
 mod midea;
 pub mod capabilities;

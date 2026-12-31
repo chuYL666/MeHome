@@ -39,35 +39,20 @@ fn client() -> Option<reqwest::Client> {
         .ok()
 }
 
-/// IP 定位：先试中文城市名，失败再退到 ipwho.is（英文城市名）。
+/// IP 定位：全程 HTTPS。原先主用的 ip-api.com 免费版只有明文 HTTP，中间人可伪造成任意城市，
+/// 现改为 ipwho.is（带 `lang=zh-CN` 返回中文城市名）。
 async fn locate(client: &reqwest::Client) -> Option<Location> {
-    if let Ok(response) = client
-        .get("http://ip-api.com/json/?lang=zh-CN&fields=status,city,lat,lon")
-        .send()
-        .await
-    {
-        if let Ok(value) = response.json::<serde_json::Value>().await {
-            let ok = value.get("status").and_then(|s| s.as_str()) == Some("success");
-            let city = value.get("city").and_then(|c| c.as_str()).unwrap_or("");
-            if let (true, Some(lat), Some(lon)) = (
-                ok,
-                value.get("lat").and_then(|v| v.as_f64()),
-                value.get("lon").and_then(|v| v.as_f64()),
-            ) {
-                if !city.is_empty() {
-                    return Some(Location { city: city.to_string(), lat, lon });
-                }
-            }
-        }
-    }
     let value = client
-        .get("https://ipwho.is/")
+        .get("https://ipwho.is/?lang=zh-CN")
         .send()
         .await
         .ok()?
         .json::<serde_json::Value>()
         .await
         .ok()?;
+    if value.get("success").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
     let city = value.get("city").and_then(|c| c.as_str()).unwrap_or("");
     let lat = value.get("latitude").and_then(|v| v.as_f64())?;
     let lon = value.get("longitude").and_then(|v| v.as_f64())?;

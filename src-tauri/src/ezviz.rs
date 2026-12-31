@@ -182,9 +182,16 @@ fn save_account(account: &Account) {
     }
 }
 
-fn clear_account() {
-    if let Some(path) = account_path() {
-        let _ = std::fs::remove_file(path);
+/// 删除落盘的账号文件。失败必须让调用方知道：删不掉却显示「已退出」，
+/// 重启后凭据还在、又自动登录回来，用户会以为登出没生效。
+fn clear_account() -> std::result::Result<(), String> {
+    let Some(path) = account_path() else {
+        return Ok(());
+    };
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -1138,16 +1145,27 @@ async fn reload_devices(app: &AppHandle, state: &Arc<EzvizState>) {
         Some(account) => account,
         None => return,
     };
+    // 记住这轮刷新属于哪个账号：网络往返期间用户可能已经登出或换成别的账号，
+    // 旧账号的刷新结果不能写回内存，更不能落盘——否则界面显示已退出，重启后又自动登录。
+    let identity = (account.account.clone(), account.session_id.clone());
     let mut result = fetch_devices(&account).await;
     if matches!(result, Err(FetchError::AuthExpired)) {
         if refresh_session(&mut account).await.is_ok() {
-            save_account(&account);
-            {
+            let adopted = {
                 let mut inner = state.inner.lock().await;
-                if inner.account.is_some() {
+                let same = inner.account.as_ref().is_some_and(|current| {
+                    current.account == identity.0 && current.session_id == identity.1
+                });
+                if same {
                     inner.account = Some(account.clone());
                 }
+                same
+            };
+            if !adopted {
+                // 会话已被登出或换成别的账号：这条刷新结果作废，不让旧会话复活。
+                return;
             }
+            save_account(&account);
             result = fetch_devices(&account).await;
         }
     }
@@ -1166,7 +1184,8 @@ async fn reload_devices(app: &AppHandle, state: &Arc<EzvizState>) {
             inner.devices.clear();
             inner.connected = false;
             inner.error = Some("萤石登录已过期，请重新登录。".into());
-            clear_account();
+            // 令牌已过期，删不掉也只是下次启动再走一遍同样的过期清理，不当错误上报。
+            let _ = clear_account();
         }
         Err(FetchError::Other(message)) => {
             inner.connected = false;
@@ -1345,6 +1364,8 @@ pub async fn ezviz_send_code(app: AppHandle, state: tauri::State<'_, Arc<EzvizSt
 #[tauri::command]
 pub async fn ezviz_logout(app: AppHandle, state: tauri::State<'_, Arc<EzvizState>>) -> Result<EzvizSnapshot, String> {
     let state: Arc<EzvizState> = state.inner().clone();
+    // 先删落盘凭据：删不掉就直接报错，避免清完内存后留个会自己复活的账号文件。
+    clear_account().map_err(|error| format!("退出登录失败：{error}"))?;
     {
         let mut inner = state.inner.lock().await;
         inner.account = None;
@@ -1353,7 +1374,6 @@ pub async fn ezviz_logout(app: AppHandle, state: tauri::State<'_, Arc<EzvizState
         inner.error = None;
         inner.pending = None;
     }
-    clear_account();
     emit(&app);
     Ok(state.snapshot().await)
 }

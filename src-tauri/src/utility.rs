@@ -185,10 +185,12 @@ fn store_path() -> Result<PathBuf> {
     .join("utility.json"))
 }
 
+/// 电网账号里有可直接冒用的令牌（x-auth-token、国网 accessToken）、户号、住址与姓名，
+/// 因此和米家主链路、其他第三方一样走 `secret_store` 的信封加密（AES-256-GCM），
+/// 不落明文 JSON。旧版本写下的明文 `utility.json` 由 `load_json` 在解析成功后自动改写成密文。
 fn load_store() -> UtilityStore {
     let Ok(path) = store_path() else { return UtilityStore::default() };
-    let Ok(bytes) = std::fs::read(&path) else { return UtilityStore::default() };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    crate::secret_store::load_json(&path).unwrap_or_default()
 }
 
 fn save_store(store: &UtilityStore) -> Result<()> {
@@ -196,11 +198,7 @@ fn save_store(store: &UtilityStore) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(storage)?;
     }
-    let bytes = serde_json::to_vec_pretty(store).map_err(storage)?;
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, &bytes).map_err(storage)?;
-    std::fs::rename(&temporary, &path).map_err(storage)?;
-    Ok(())
+    crate::secret_store::save_json(&path, store).map_err(storage)
 }
 
 /// 手机号脱敏后才发给界面：中间四位打码。

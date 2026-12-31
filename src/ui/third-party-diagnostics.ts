@@ -17,10 +17,19 @@ const CHANNEL_LABELS: Record<ThirdPartyChannel, string> = {
 
 const SENSITIVE_KEY = /pass(word)?|token|session|secret|passid|cookie|authorization/i;
 
+/** 号码/验证码/长令牌二次脱敏：日志在后端已脱敏一遍，这里再兜一层，
+ *  免得状态快照里以别的字段名混进来的手机号、验证码和签名串被一起复制走。 */
+function scrub(text: string): string {
+  return text
+    .replace(/(?<!\d)(\d{3})\d{4}(\d{4})(?!\d)/g, '$1****$2')
+    .replace(/(?<!\d)\d{6}(?!\d)/g, '<code>')
+    .replace(/[A-Za-z0-9_.-]{24,}/g, (run) => (/\d/.test(run) ? '<hidden>' : run));
+}
+
 /** 把快照转成单行 JSON，顺手把密码、令牌这类字段的值藏起来。 */
 function safeJson(value: unknown): string {
   try {
-    return JSON.stringify(value, (key, item) => (SENSITIVE_KEY.test(key) ? '<hidden>' : item)) ?? '';
+    return scrub(JSON.stringify(value, (key, item) => (SENSITIVE_KEY.test(key) ? '<hidden>' : item)) ?? '');
   } catch {
     return '';
   }
@@ -35,7 +44,7 @@ export async function thirdPartyDiagnosticsText(channel: ThirdPartyChannel, payl
   } catch {
     log = '';
   }
-  const tail = log.trimEnd().split('\n').filter(Boolean).slice(-40).join('\n');
+  const tail = scrub(log.trimEnd().split('\n').filter(Boolean).slice(-40).join('\n'));
   return [
     `【${CHANNEL_LABELS[channel]}】诊断 · ${stamp}`,
     `状态：${safeJson(payload)}`,
