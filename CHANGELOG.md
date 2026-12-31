@@ -1,3 +1,10 @@
+## 1.3.61
+
+安全更新。修复一些 bug。
+
+- 修掉 1.3.60 安装后白屏、报 `asset not found: index.html`：那一版只单独跑了 gradle，Rust 端没有带移动端配置重新编译，嵌进包里的前端目录指向桌面产物，运行期找不到 index.html。这一版按 `scripts/build-android.sh` 走完整流程（前端 → 资源 → TAURI_CONFIG 编译 → 打包）。
+- 构建脚本补一道自检：出包前确认 Rust 端编译时的 `frontendDist` 是移动端产物，避免再发出打不开的包。
+
 ## 1.3.60
 
 安全更新。修复一些 bug。
