@@ -64,24 +64,39 @@ class NativeVideoOverlay(private val activity: MainActivity) {
     height: Float,
     visible: Boolean,
     cover: Boolean,
+    scale: Float,
+    panX: Float,
+    panY: Float,
   ) {
     if (id.isEmpty()) return
     main.post {
       if (!visible) {
-        players[id]?.view?.visibility = View.GONE
+        players[id]?.frame?.visibility = View.GONE
         return@post
       }
       val tile = players.getOrPut(id) { TilePlayer(id) }
       tile.setCover(cover)
+      // 裁切框贴着 video 元素的位置，画面要放大时由里面的 View 放大，
+      // 多出来的部分被裁切框切掉，正好等于网页里 transform: scale 的效果。
+      val frameParams = tile.frame.layoutParams as FrameLayout.LayoutParams
+      frameParams.leftMargin = (left * density).toInt()
+      frameParams.topMargin = (top * density).toInt()
+      frameParams.width = (width * density).toInt().coerceAtLeast(1)
+      frameParams.height = (height * density).toInt().coerceAtLeast(1)
+      tile.frame.layoutParams = frameParams
+      tile.frame.visibility = View.VISIBLE
+      val ratio = if (scale.isFinite() && scale > 1f) scale else 1f
+      val extraX = width * (ratio - 1f) / 2f
+      val extraY = height * (ratio - 1f) / 2f
+      val viewParams = tile.view.layoutParams as FrameLayout.LayoutParams
+      viewParams.leftMargin = ((extraX + panX) * density).toInt()
+      viewParams.topMargin = ((extraY + panY) * density).toInt()
+      viewParams.width = (width * ratio * density).toInt().coerceAtLeast(1)
+      viewParams.height = (height * ratio * density).toInt().coerceAtLeast(1)
+      tile.view.layoutParams = viewParams
       tile.view.visibility = View.VISIBLE
       container.bringToFront()
-      tile.view.bringToFront()
-      val params = tile.view.layoutParams as FrameLayout.LayoutParams
-      params.leftMargin = (left * density).toInt()
-      params.topMargin = (top * density).toInt()
-      params.width = (width * density).toInt().coerceAtLeast(1)
-      params.height = (height * density).toInt().coerceAtLeast(1)
-      tile.view.layoutParams = params
+      tile.frame.bringToFront()
       tile.view.bringToFront()
       tile.view.post { tile.ensurePlayer() }
     }
@@ -110,8 +125,14 @@ class NativeVideoOverlay(private val activity: MainActivity) {
   }
 
   private inner class TilePlayer(private val id: String) {
+    /** 贴着视频区域的裁切框：放大实时画面时只动里面的 view，超出部分被这里切掉。 */
+    val frame = FrameLayout(activity).apply {
+      clipChildren = true
+      clipToPadding = false
+      visibility = View.GONE
+    }
     val view: View = LayoutInflater.from(activity)
-      .inflate(R.layout.native_player, container, false)
+      .inflate(R.layout.native_player, frame, false)
     private val playerView = view.findViewById<PlayerView>(R.id.native_video)
     private val videoSurface = playerView.videoSurfaceView as? TextureView
     private val errorView = view.findViewById<View>(R.id.native_error)
@@ -144,8 +165,12 @@ class NativeVideoOverlay(private val activity: MainActivity) {
         playerView.visibility = View.VISIBLE
         resetPlayer()
       }
-      container.addView(
+      frame.addView(
         view,
+        FrameLayout.LayoutParams(1, 1),
+      )
+      container.addView(
+        frame,
         FrameLayout.LayoutParams(1, 1),
       )
     }
@@ -243,6 +268,7 @@ class NativeVideoOverlay(private val activity: MainActivity) {
       }
       player = null
       (view.parent as? ViewGroup)?.removeView(view)
+      (frame.parent as? ViewGroup)?.removeView(frame)
     }
   }
 

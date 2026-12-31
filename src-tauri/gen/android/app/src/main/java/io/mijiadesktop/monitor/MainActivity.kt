@@ -213,6 +213,7 @@ class MainActivity : TauriActivity() {
     }
 
     /// WebView 里 video 元素的位置（CSS px），由 Rust 透传给原生层。
+    /// scale/panX/panY 是双指缩放：原生层拿不到 CSS transform，只能按这几个值自己放大裁切。
     @JvmStatic
     fun nativeBounds(
       id: String,
@@ -222,8 +223,11 @@ class MainActivity : TauriActivity() {
       height: Float,
       visible: Boolean,
       cover: Boolean,
+      scale: Float,
+      panX: Float,
+      panY: Float,
     ) {
-      current?.nativeVideo?.bounds(id, left, top, width, height, visible, cover)
+      current?.nativeVideo?.bounds(id, left, top, width, height, visible, cover, scale, panX, panY)
     }
 
     @JvmStatic

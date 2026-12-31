@@ -338,8 +338,16 @@ class Tile {
     // 回放页当前选中的日期（YYYY-MM-DD）与是否只看已缓存的封面。
     this.clipDay = '';
     this.clipDays = [];
+    // 片段列表的滚动容器，退出回放时用它记住停在哪一行。
+    this.pbScroll = undefined;
     this.clipList = [];
     this.clipThumbBusy = false;
+    // 回放倍速：米家只认 1× / 4×，切换靠单独一条倍速指令，不重建回放会话。
+    this.playbackSpeed = 1;
+    // 实时画面录制：后端把直播码流直接 remux 成 mp4，停下就写系统相册。
+    this.liveRecording = false;
+    this.liveRecordStartedAt = 0;
+    this.liveRecordTimer = undefined;
     // 回放：当前正在播的那一段，以及「下载」流程的状态。
     this.activeClip = undefined;
     this.downloading = false;
@@ -496,7 +504,12 @@ class Tile {
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5L7.5 12 15 19.5"/></svg>';
     exit.addEventListener('click', (event) => {
       event.stopPropagation();
-      void this.exitTheater();
+      if (root.classList.contains('theater')) {
+        void this.exitTheater();
+        return;
+      }
+      // 放大页这个箭头就是唯一出口：回放中点它先退出回放再收回监控墙。
+      this.collapseTile();
     });
     const fillToggle = document.createElement('button');
     fillToggle.type = 'button';
@@ -506,19 +519,10 @@ class Tile {
       event.stopPropagation();
       this.toggleTheaterFill();
     });
-    const zoomBtn = document.createElement('button');
-    zoomBtn.type = 'button';
-    zoomBtn.className = 'theater-zoom';
-    zoomBtn.setAttribute('aria-label', '缩放画面');
-    zoomBtn.textContent = '1×';
-    zoomBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.cycleZoom();
-    });
-    bar.append(exit, label, zoomBtn, fillToggle);
+    // 顶栏不再放倍数键：画面缩放交给双指捏合 / 单指拖动，档位按钮会和手势打架。
+    bar.append(exit, label, fillToggle);
     this.exitNode = exit;
     this.fillNode = fillToggle;
-    this.zoomNode = zoomBtn;
     this.vuNode = vu;
     this.vuText = vuText;
     this.vuBar = vuBar;
@@ -571,11 +575,28 @@ class Tile {
       this.ptzOpen = !this.ptzOpen;
       this.paintPad();
     });
-    // 放大页照官方米家 App：画面下方是一排圆形图标（声音 / 对讲 / 云台 / 清晰度 / 全屏），
+    // 实时画面录制：和回放下载走同一套后端 remux，停止时直接写系统相册，
+    // 用户在相册/微信里就能看到，不用再找文件或分享。
+    const liveRec = document.createElement('button');
+    liveRec.type = 'button';
+    liveRec.className = 'tool live-rec';
+    liveRec.setAttribute('aria-label', '录制实时画面');
+    liveRec.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle class="dot" cx="12" cy="12" r="3.6"/></svg>';
+    const liveRecTime = document.createElement('b');
+    liveRecTime.className = 'rec-time';
+    liveRecTime.textContent = '0:00';
+    liveRec.append(liveRecTime);
+    liveRec.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      void this.toggleLiveRecord();
+    });
+    // 放大页照官方米家 App：画面下方是一排圆形图标（声音 / 对讲 / 云台 / 录制 / 清晰度 / 全屏），
     // 再往下是白卡片式的功能列表（回放 / 画面设置）。
     const toolRow = document.createElement('div');
     toolRow.className = 'tool-row';
-    toolRow.append(sound, mic, ptz, hd, full);
+    toolRow.append(sound, mic, ptz, liveRec, hd, full);
     acts.append(toolRow);
     const cards = document.createElement('div');
     cards.className = 'page-cards hidden';
@@ -601,29 +622,9 @@ class Tile {
       event.stopPropagation();
       void this.togglePlayback();
     });
-    const qualityCard = document.createElement('button');
-    qualityCard.type = 'button';
-    qualityCard.className = 'page-card quality';
-    const qualityIcon = document.createElement('span');
-    qualityIcon.className = 'pc-ico';
-    qualityIcon.innerHTML =
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8.5v4l2.6 1.8"/></svg>';
-    const qualityBody = document.createElement('span');
-    qualityBody.className = 'pc-body';
-    const qualityLabel = document.createElement('b');
-    qualityLabel.textContent = '画面设置';
-    const qualitySub = document.createElement('i');
-    qualitySub.textContent = '清晰度';
-    qualityBody.append(qualityLabel, qualitySub);
-    const qualityGo = document.createElement('span');
-    qualityGo.className = 'pc-go';
-    qualityGo.textContent = '›';
-    qualityCard.append(qualityIcon, qualityBody, qualityGo);
-    qualityCard.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.cycleQuality();
-    });
-    cards.append(rec, qualityCard);
+    // 不再单独放「画面设置 / 清晰度」卡片：顶栏那颗 HD 按钮已经显示当前清晰度、
+    // 点一下就能切，两张卡做同一件事反而让用户以为有两个不同的开关。
+    cards.append(rec);
     const clips = document.createElement('div');
     clips.className = 'clips hidden';
     // 列表内滚动/点选都不要冒泡到 root，否则会误触"放大/还原"把整格收起。
@@ -632,8 +633,6 @@ class Tile {
     this.recNode = rec;
     this.recLabelNode = recLabel;
     this.recSubNode = recSub;
-    this.qualityCardNode = qualityCard;
-    this.qualitySubNode = qualitySub;
     this.cardsNode = cards;
     this.ptzNode = ptz;
     this.fullNode = full;
@@ -642,6 +641,8 @@ class Tile {
     this.soundNode = sound;
     this.hdNode = hd;
     this.micNode = mic;
+    this.liveRecNode = liveRec;
+    this.liveRecTimeNode = liveRecTime;
     root.addEventListener('click', () => {
       // 全屏时点画面只收起/展开控制层，不改变放大状态，否则会退出放大却仍留在全屏里。
       if (root.classList.contains('theater')) {
@@ -813,6 +814,12 @@ class Tile {
       width: rect.width,
       height: rect.height,
       visible: Boolean(visible),
+      // 原生 SurfaceView 吃不到 CSS transform，双指缩放要把倍数和平移一起交给它。
+      scale: this.root.classList.contains('expanded') || this.root.classList.contains('theater')
+        ? (this.zoom || 1)
+        : 1,
+      panX: this.zoomX || 0,
+      panY: this.zoomY || 0,
       // 全屏用自己的填充方式（默认完整、不裁切），墙模式仍跟随「铺满/完整」开关。
       cover: this.root.classList.contains('theater')
         ? this.theaterFill === 'cover'
@@ -1186,7 +1193,6 @@ class Tile {
     if (this.ptzNode) this.ptzNode.classList.toggle('hidden', !this.ptzSupported);
     if (this.actsNode) this.actsNode.classList.toggle('hidden', !open);
     if (this.cardsNode) this.cardsNode.classList.toggle('hidden', !open || theater);
-    if (this.qualityCardNode) this.qualityCardNode.classList.toggle('hidden', !this.qualities.length);
     if (this.recNode) this.recNode.classList.toggle('hidden', !this.playbackSupported);
     if (this.soundNode) this.soundNode.classList.toggle('hidden', !this.listenSupported);
     if (this.micNode) this.micNode.classList.toggle('hidden', !this.talkSupported);
@@ -1199,7 +1205,8 @@ class Tile {
 
   /// 「画面设置」卡片下面那行小字显示当前清晰度。
   setQualityLabel(label) {
-    if (this.qualitySubNode && label) this.qualitySubNode.textContent = `清晰度 · ${label}`;
+    // 「画面设置」卡片已经去掉，清晰度只留顶栏那颗 HD 键，这里把全名写进它的提示。
+    if (this.hdNode && label) this.hdNode.title = `清晰度 · ${label}`;
   }
 
   /// 放大页「回放」卡片的标题/副标题：回放过程中显示成「直播」，点一下切回实时画面。
@@ -1212,6 +1219,8 @@ class Tile {
   async togglePlayback() {
     if (!this.playbackHook || !this.liveHook) return;
     if (this.playbackMode) {
+      // 先把位置记下来再清 activeClip，下次进回放才能回到这一段。
+      this.savePbMemory();
       this.playbackMode = false;
       if (this.downloading) await this.stopDownload();
       this.activeClip = undefined;
@@ -1244,6 +1253,8 @@ class Tile {
       return;
     }
     this.setRecLabel('加载中', '正在读取存储卡');
+    // 直播录制和回放下载共用后端的录制槽位，进回放前先把直播录制收尾。
+    if (this.liveRecording) await this.stopLiveRecord(true);
     try {
       // 原生模式下平时 <video> 是隐藏的；回放走 WebView/MSE，必须先恢复，
       // 并在有回放流时补建播放器。
@@ -1274,6 +1285,7 @@ class Tile {
     if (nativeHevc) this.hideNative();
     box.replaceChildren();
     this.clipList = clips.slice().sort((a, b) => a.start - b.start);
+    this.playbackSpeed = 1;
     const two = (value) => String(value).padStart(2, '0');
     const dayOf = (start) => {
       const d = new Date(start * 1000);
@@ -1285,21 +1297,14 @@ class Tile {
       if (!days.includes(key)) days.push(key);
     }
     this.clipDays = days.sort().reverse();
-    if (!this.clipDays.includes(this.clipDay)) this.clipDay = this.clipDays[0];
+    // 上次退出看的是哪一天就还停在哪一天，只有那天已经不在列表里才退到最新。
+    const memory = this.readPbMemory();
+    if (memory?.day && this.clipDays.includes(memory.day)) this.clipDay = memory.day;
+    else if (!this.clipDays.includes(this.clipDay)) this.clipDay = this.clipDays[0];
 
     // 顶部：返回 + 标题 + 声音
     const head = document.createElement('div');
     head.className = 'pb-head';
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.className = 'pb-back';
-    back.setAttribute('aria-label', '返回直播');
-    back.innerHTML =
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4.5L7.5 12 15 19.5"/></svg>';
-    back.addEventListener('click', (event) => {
-      event.stopPropagation();
-      void this.togglePlayback();
-    });
     const title = document.createElement('span');
     title.className = 'pb-title';
     title.textContent = '存储卡回放';
@@ -1330,7 +1335,19 @@ class Tile {
     });
     this.downloadNode = download;
     this.paintDownload();
-    head.append(back, title, download, clipSound);
+    // 倍速：米家协议只支持 1× 和 4×，放在标题右边，切的时候不重建播放会话。
+    const speed = document.createElement('button');
+    speed.type = 'button';
+    speed.className = 'pb-speed';
+    speed.setAttribute('aria-label', '回放倍速');
+    speed.textContent = `${this.playbackSpeed || 1}×`;
+    speed.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      void this.togglePlaybackSpeed();
+    });
+    this.speedNode = speed;
+    head.append(title, speed, download, clipSound);
 
     // 日期翻页：‹ 12月21日 周日 · 128段 ›
     const dayBar = document.createElement('div');
@@ -1531,6 +1548,7 @@ class Tile {
     // 片段列表：一行一分钟，播过的段会把封面缓存下来直接显示。
     const scroll = document.createElement('div');
     scroll.className = 'pb-scroll';
+    this.pbScroll = scroll;
     const grid = document.createElement('div');
     grid.className = 'pb-grid pb-list';
     const empty = document.createElement('p');
@@ -1664,6 +1682,49 @@ class Tile {
     paintDay();
     box.classList.remove('hidden');
     this.root.classList.add('clips-open');
+    // 回到上次退出的位置：把那一行标成选中，列表滚到它附近。
+    // 不自动起播，免得一进回放就吃流量。
+    if (memory?.start) {
+      const target = this.gridEntries?.find((entry) => entry.clip.start === memory.start);
+      if (target) {
+        for (const other of grid.children) other.classList.remove('on');
+        target.card.classList.add('on');
+        scroll.scrollTop = Math.max(0, target.card.offsetTop - 120);
+      } else if (memory.top) {
+        scroll.scrollTop = memory.top;
+      }
+    } else if (memory?.top) {
+      scroll.scrollTop = memory.top;
+    }
+  }
+
+  /// 上次退出回放时停在哪天、哪一段、列表滚到哪儿。
+  /// 存本机 localStorage，按摄像头区分，换设备不会串。
+  pbMemoryKey() {
+    return `mehome.pb.pos.${this.device?.did || ''}`;
+  }
+
+  readPbMemory() {
+    try {
+      const raw = localStorage.getItem(this.pbMemoryKey());
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  savePbMemory() {
+    try {
+      localStorage.setItem(this.pbMemoryKey(), JSON.stringify({
+        day: this.clipDay || '',
+        start: this.activeClip?.start || 0,
+        top: Math.round(this.pbScroll?.scrollTop || 0),
+      }));
+    } catch {
+      /* 存不进去也不影响回放 */
+    }
   }
 
   /// 回放页里已经画好的封面按段刷新：抓到新的一帧就换掉占位块，不用整页重绘。
@@ -1792,6 +1853,7 @@ class Tile {
   /// 和桌面端同一套路：不重新编码，画质无损，也不用在手机上开编码器。
   async startDownload(clip) {
     if (this.downloading || !this.recordHook) return;
+    if (this.liveRecording) await this.stopLiveRecord(true);
     if (this.thumbBusy) {
       // 用户明确要下载，自动预览让路，别占着通道让它一直转圈。
       this.thumbBusy = false;
@@ -1958,6 +2020,118 @@ class Tile {
     this.paintTools();
   }
 
+  /// 回放倍速：只能在没有录制任务、且回放真的在播时切，否则后端会拒绝。
+  async togglePlaybackSpeed() {
+    if (!this.playbackSpeedHook) {
+      flash('这一路不支持倍速');
+      return;
+    }
+    if (!this.activeClip) {
+      flash('先点一段录像开始播放，再切倍速');
+      return;
+    }
+    const next = (this.playbackSpeed || 1) >= 4 ? 1 : 4;
+    try {
+      await this.playbackSpeedHook(next);
+    } catch (error) {
+      flash(`切换倍速失败：${error?.message || error}`);
+      return;
+    }
+    this.playbackSpeed = next;
+    if (this.speedNode) this.speedNode.textContent = `${next}×`;
+    flash(next === 4 ? '4× 快进播放' : '恢复 1× 正常速度');
+  }
+
+  /// 录制按钮上的状态：没录时是红点，录制中变成计时并整颗按钮变红。
+  paintLiveRecord() {
+    if (!this.liveRecNode) return;
+    const on = this.liveRecording;
+    this.liveRecNode.classList.toggle('on', on);
+    if (!this.liveRecTimeNode) return;
+    const seconds = on ? Math.max(0, Math.floor((Date.now() - this.liveRecordStartedAt) / 1000)) : 0;
+    const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    this.liveRecTimeNode.textContent = clock;
+  }
+
+  /// 录实时画面：点一下开始，再点一下停止并直接写系统相册。
+  async toggleLiveRecord() {
+    if (this.playbackMode) {
+      flash('回放中不能录直播，先返回直播再录');
+      return;
+    }
+    if (this.liveRecording) {
+      await this.stopLiveRecord(true);
+      return;
+    }
+    if (!this.recordHook) {
+      flash('这一路还没连上，稍后再试');
+      return;
+    }
+    if (!this.live) {
+      flash('画面还没出来，等实时画面出来再录');
+      return;
+    }
+    // 原生 HEVC 时前端拿不到解码尺寸，用画面的宽高比推一个，实际分辨率由码流 SPS 决定。
+    const video = this.video;
+    let width = video?.videoWidth || 0;
+    let height = video?.videoHeight || 0;
+    if (width < 16 || height < 16) {
+      const aspect = this.aspect && Number.isFinite(this.aspect) ? this.aspect : 16 / 9;
+      width = 1920;
+      height = Math.max(16, Math.round(1920 / aspect));
+    }
+    try {
+      await this.recordHook(true, { width, height, lensId: this.lens });
+    } catch (error) {
+      flash(`开始录制失败：${error?.message || error}`);
+      return;
+    }
+    this.liveRecording = true;
+    this.liveRecordStartedAt = Date.now();
+    this.paintLiveRecord();
+    window.clearInterval(this.liveRecordTimer);
+    this.liveRecordTimer = window.setInterval(() => this.paintLiveRecord(), 1000);
+    flash('开始录制实时画面，再点一次停止');
+  }
+
+  /// 停止录制并落盘：后端停止时才生成文件，所以这里要自己按时间找回，
+  /// 避免「录了半天相册里却没有」。
+  async stopLiveRecord(notify = true) {
+    if (!this.liveRecording) return;
+    this.liveRecording = false;
+    const since = Math.floor(this.liveRecordStartedAt / 1000) - 2;
+    window.clearInterval(this.liveRecordTimer);
+    this.liveRecordTimer = undefined;
+    this.liveRecordStartedAt = 0;
+    this.paintLiveRecord();
+    let name = '';
+    try {
+      const file = await this.recordHook?.(false, {});
+      name = file?.fileName || '';
+      if (!name) {
+        for (let attempt = 0; attempt < 3 && !name; attempt += 1) {
+          if (attempt > 0) await wait(1200);
+          name = (await invoke<string | null>('mobile_latest_recording', { since }).catch(() => null)) || '';
+        }
+      }
+    } catch (error) {
+      flash(`停止录制失败：${error?.message || error}`);
+      return;
+    }
+    if (!name) {
+      flash('这段没录到画面，相册里不会有文件');
+      return;
+    }
+    let saved = '';
+    try {
+      saved = (await this.galleryHook?.(name)) || '';
+    } catch (error) {
+      flash(`录像已保存，但写相册失败：${error?.message || error}`);
+      return;
+    }
+    if (notify) flash(saved ? `已存到相册：${saved}` : '录像已保存，但相册没写进去');
+  }
+
   async shareSaved() {
     if (!this.downloadSaved) return;
     try {
@@ -2116,6 +2290,7 @@ class Tile {
     // 换到别的片段就把没结束的下载收尾，否则录的是半截另一段。
     if (this.downloading && clip !== this.activeClip) await this.stopDownload();
     this.activeClip = clip;
+    this.savePbMemory();
     this.paintDownload();
     // 点选录像后先清掉旧直播缓冲并切到回放状态；否则新录像分片到达前，
     // 界面会一直停在上一段直播最后一帧，看起来像“点了没反应”。
@@ -2251,6 +2426,20 @@ class Tile {
     this.reflowTheater();
   }
 
+  /// 从放大页收回监控墙。回放中先退出回放（切回直播），
+  /// 不然面板关掉了码流还在回放，直播不会自己回来。
+  collapseTile() {
+    const root = this.root;
+    // 录制键只在放大页看得到，收起时先收尾，否则用户没法停。
+    if (this.liveRecording) void this.stopLiveRecord(true);
+    if (this.playbackMode) void this.togglePlayback();
+    root.classList.remove('expanded', 'theater', 'chrome-hidden', 'fill-cover');
+    document.body.classList.remove('tile-open', 'theater-on');
+    window.__miHomeTheater = false;
+    this.paintPad();
+    if (nativeHevc && this.live) this.showNative();
+  }
+
   async exitTheater() {
     const root = this.root;
     if (!root.classList.contains('theater')) return;
@@ -2305,7 +2494,6 @@ class Tile {
       video.style.transformOrigin = 'center center';
       video.style.transform = `translate(${this.zoomX}px, ${this.zoomY}px) scale(${scale})`;
     }
-    if (this.zoomNode) this.zoomNode.textContent = scale <= 1.001 ? '1×' : `${scale.toFixed(1)}×`;
     if (nativeHevc && this.nativeVisible) this.updateNativeBounds(true);
   }
 
@@ -2328,17 +2516,6 @@ class Tile {
     this.dragStartX = 0;
     this.dragStartY = 0;
     this.applyZoom();
-  }
-
-  /// 顶栏倍数键：1× → 2× → 3× → 1×，给不熟悉双指手势的用户一个入口。
-  cycleZoom() {
-    if (!this.root.classList.contains('expanded') && !this.root.classList.contains('theater')) return;
-    const next = this.zoom >= 2.9 ? 1 : this.zoom >= 1.9 ? 3 : 2;
-    this.zoom = next;
-    this.zoomX = 0;
-    this.zoomY = 0;
-    this.applyZoom();
-    flash(next > 1 ? `画面放大 ${next}×，单指拖动可平移` : '画面已恢复 1×');
   }
 
   cycleQuality() {
@@ -2870,6 +3047,16 @@ class Wall {
         : Promise.reject(new Error('未连接'));
     tile.shareHook = (fileName) => invoke('mobile_share_recording', { fileName });
     tile.galleryHook = (fileName) => invoke('mobile_save_gallery', { fileName });
+    tile.playbackSpeedHook = (speed) =>
+      this.id
+        ? invoke('mobile_playback_speed', {
+            homeId: this.homeId,
+            generation: this.generation,
+            id: this.id,
+            did,
+            speed,
+          })
+        : Promise.reject(new Error('未连接'));
     tile.retryHook = () => this.retryDevice(did, true);
     tile.manualRetryHook = () => this.manualRetry(did);
     tile.onAspectChange = () => this.layoutTiles();

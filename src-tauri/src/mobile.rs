@@ -486,6 +486,30 @@ async fn mobile_playback(
         .map(|_| ())
 }
 
+/// 回放倍速：米家协议只认 1× 和 4×，切倍速不重建播放会话，
+/// 只给当前回放会话发一条倍速指令，画面不会黑一下。
+#[tauri::command]
+async fn mobile_playback_speed(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    generation: u64,
+    id: String,
+    did: String,
+    speed: u32,
+) -> Result<()> {
+    state
+        .registry
+        .command(
+            &home_id,
+            generation,
+            &id,
+            &did,
+            crate::camera::media_control::Operation::PlaybackSpeed { speed },
+        )
+        .await
+        .map(|_| ())
+}
+
 /// 开始/结束录像。回放下载和实时录像共用这条「码流旁路录制」通道：
 /// 直接把摄像头码流 remux 成 mp4 落盘，不重新编码，画质无损也不占用解码资源。
 #[tauri::command]
@@ -2165,6 +2189,9 @@ fn native_bounds(
     height: f32,
     visible: bool,
     cover: bool,
+    scale: f32,
+    pan_x: f32,
+    pan_y: f32,
 ) -> Result<()> {
     use jni::objects::{JObject, JValue};
     native_call("布局原生视频", |env, class| {
@@ -2174,7 +2201,7 @@ fn native_bounds(
         env.call_static_method(
             class,
             "nativeBounds",
-            "(Ljava/lang/String;FFFFZZ)V",
+            "(Ljava/lang/String;FFFFZZFFF)V",
             &[
                 JValue::Object(&JObject::from(id)),
                 JValue::Float(left),
@@ -2183,6 +2210,9 @@ fn native_bounds(
                 JValue::Float(height),
                 JValue::Bool(u8::from(visible)),
                 JValue::Bool(u8::from(cover)),
+                JValue::Float(scale),
+                JValue::Float(pan_x),
+                JValue::Float(pan_y),
             ],
         )
         .map(|_| ())
@@ -2237,8 +2267,16 @@ fn mobile_native_bounds(
     height: f64,
     visible: bool,
     cover: Option<bool>,
+    // 双指缩放：前端把放大倍数和画面平移量一起传下来，原生层按这个把
+    // SurfaceView 放大并裁到视频区域里，实时 HEVC 画面也能跟着缩放。
+    scale: Option<f64>,
+    pan_x: Option<f64>,
+    pan_y: Option<f64>,
 ) -> Result<()> {
     let cover = cover.unwrap_or(false);
+    let scale = scale.unwrap_or(1.0) as f32;
+    let pan_x = pan_x.unwrap_or(0.0) as f32;
+    let pan_y = pan_y.unwrap_or(0.0) as f32;
     #[cfg(target_os = "android")]
     {
         native_bounds(
@@ -2249,11 +2287,14 @@ fn mobile_native_bounds(
             height as f32,
             visible,
             cover,
+            scale,
+            pan_x,
+            pan_y,
         )?;
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (id, left, top, width, height, visible, cover);
+        let _ = (id, left, top, width, height, visible, cover, scale, pan_x, pan_y);
     }
     Ok(())
 }
@@ -2452,6 +2493,7 @@ pub fn run() {
             mobile_monitor_ptz,
             mobile_recordings,
             mobile_playback,
+            mobile_playback_speed,
             mobile_record,
             mobile_share_recording,
             mobile_save_gallery,

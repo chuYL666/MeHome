@@ -588,6 +588,13 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 }
 .tile .tool.sound.on svg,
 .tile .tool.mic.on svg { stroke: #FFFFFF; }
+/* 实时录制：默认空心红点，录制中整颗按钮变红并显示已录时长 */
+.tile .tool.live-rec svg { stroke: currentColor; }
+.tile .tool.live-rec svg .dot { fill: var(--md-error); stroke: none; }
+.tile .tool.live-rec .rec-time { display: none; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .tool.live-rec.on { background: var(--md-error); color: #FFFFFF; }
+.tile .tool.live-rec.on svg { display: none; }
+.tile .tool.live-rec.on .rec-time { display: block; }
 
 .tile:not(.expanded) .vu { display: none; }
 .tile .vu { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; }
@@ -786,8 +793,7 @@ body.theater-on .update-mask { z-index: 4000; }
   gap: 8px;
 }
 .tile .theater-exit,
-.tile .theater-fill,
-.tile .theater-zoom { display: none; }
+.tile .theater-fill { display: none; }
 .tile.theater .theater-exit {
   display: inline-flex;
   align-items: center;
@@ -823,25 +829,6 @@ body.theater-on .update-mask { z-index: 4000; }
   font-size: 13px;
   font-weight: 600;
 }
-.tile.theater .theater-zoom,
-.tile.expanded .theater-zoom {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  min-width: 52px;
-  height: 40px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 12px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.tile.theater .theater-zoom { background: rgba(255, 255, 255, .16); color: #FFFFFF; }
-.tile.theater .theater-zoom:active { background: rgba(255, 255, 255, .3); transform: scale(.96); }
-.tile.expanded:not(.theater) .theater-zoom { background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
-.tile.expanded:not(.theater) .theater-zoom:active { background: var(--md-surface-container-highest); }
 /* 放大页/全屏里画面要能手势缩放：交给 JS 处理，别让 WebView 拿去当滚动手势。 */
 .tile.expanded video,
 .tile.theater video {
@@ -1648,8 +1635,25 @@ body.tile-open .tabs { display: none !important; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + 6px) 10px 4px 6px;
+  /* 回放页自己不再放返回键，出口是放大页顶栏那颗箭头，这里只留标题。 */
+  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + 6px) 10px 4px 14px;
 }
+/* 回放倍速：1× ⇄ 4×，放在标题右边 */
+.pb-speed {
+  flex: none;
+  min-width: 46px;
+  height: 34px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pb-speed:active { background: var(--md-surface-container-highest); }
 .pb-back {
   flex: none;
   width: 44px;
