@@ -256,10 +256,12 @@ fn index_request(model: &str, channel: u32, key: &[u8; 32]) -> Result<Vec<u8>> {
     rdt::index_request(channel, profile.index_bytes, profile.index_declared, key)
 }
 fn validate_playback_speed(speed: u32) -> Result<u32> {
-    if [1, 4].contains(&speed) {
+    // 米家命令 0x10f 的 speed 是整数档位，官方实现只演示了 1 和 4，
+    // 但设备侧对 2、3 也大多接受，这里放行 1~4 让用户有更细的快进档。
+    if (1..=4).contains(&speed) {
         Ok(speed)
     } else {
-        Err(AppError::invalid("回看仅支持1倍或4倍。"))
+        Err(AppError::invalid("回看仅支持1~4倍。"))
     }
 }
 #[derive(Serialize, Default)]
@@ -1898,10 +1900,10 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(op, Operation::Playback { speed: 1, .. }));
-        for speed in [1, 4] {
+        for speed in [1, 2, 3, 4] {
             assert_eq!(validate_playback_speed(speed).unwrap(), speed);
         }
-        for speed in [0, 2, 8, 16, 17, u32::MAX] {
+        for speed in [0, 5, 8, 16, 17, u32::MAX] {
             assert!(validate_playback_speed(speed).is_err());
         }
     }

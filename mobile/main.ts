@@ -800,17 +800,21 @@ class Tile {
 
   updateNativeBounds(visible) {
     if (!nativeHevc || this.destroyed) return;
-    const rect = this.video.getBoundingClientRect();
+    // 量位置时必须先把自己的 transform 摘掉：带着缩放读 rect 得到的是放大后的矩形，
+    // 原生裁切框会跟着撑大、顶到工具行上（1.3.66 的溢出）。读完立刻恢复，不触发重绘。
+    const video = this.video;
+    const savedTransform = video.style.transform;
+    if (savedTransform) video.style.transform = 'none';
+    const rect = video.getBoundingClientRect();
+    if (savedTransform) video.style.transform = savedTransform;
     if (!rect.width || !rect.height) {
       // 格子还没完成布局时不要把 nativeVisible 留在 true，否则后续每一帧
       // 都会以为已经定位过，原生层永远停在 1x1。
       this.nativeVisible = false;
       return;
     }
-    // 尺寸一律取布局尺寸（offsetWidth/offsetHeight），不取 rect：万一 video 上还留着 transform，
-    // rect 会是缩放后的值，原生层就会把裁切框撑到控制区上。
-    const layoutWidth = this.video.offsetWidth || rect.width;
-    const layoutHeight = this.video.offsetHeight || rect.height;
+    const layoutWidth = video.offsetWidth || rect.width;
+    const layoutHeight = video.offsetHeight || rect.height;
     void invoke('mobile_native_bounds', {
       id: this.nativeId,
       left: rect.left,
@@ -2036,7 +2040,11 @@ class Tile {
       flash('先点一段录像开始播放，再切倍速');
       return;
     }
-    const next = (this.playbackSpeed || 1) >= 4 ? 1 : 4;
+    // 1× → 2× → 3× → 4× 循环。米家命令 0x10f 的 speed 是整数档，设备侧对 2、3 通常接受；
+    // 个别固件只认 1 和 4，那时画面速度不会变，提示里已经说明用 4×。
+    const speeds = [1, 2, 3, 4];
+    const index = speeds.indexOf(this.playbackSpeed || 1);
+    const next = speeds[(index < 0 ? 0 : index + 1) % speeds.length];
     try {
       await this.playbackSpeedHook(next);
     } catch (error) {
@@ -2045,7 +2053,9 @@ class Tile {
     }
     this.playbackSpeed = next;
     if (this.speedNode) this.speedNode.textContent = `${next}×`;
-    flash(next === 4 ? '4× 快进播放' : '恢复 1× 正常速度');
+    if (next === 1) flash('恢复 1× 正常速度');
+    else if (next === 4) flash('4× 快进播放');
+    else flash(`${next}× 播放（部分老机型只认 1× 和 4×，没变化就用 4×）`);
   }
 
   /// 录制按钮上的状态：没录时是红点，录制中变成计时并整颗按钮变红。
@@ -2509,14 +2519,16 @@ class Tile {
     // 硬解 HEVC 的画面挂在原生层上，CSS transform 压不到它，缩放参数改由 updateNativeBounds 交给原生。
     // 这里必须清掉 video 自己的 transform：它一旦被放大，getBoundingClientRect() 返回的就是放大后的
     // 尺寸，原生裁切框会跟着撑大，画面就溢出到工具行和下面的卡片上（1.3.66 的实测 bug）。
-    const nativePaint = nativeHevc && this.nativeVisible;
-    if (nativePaint || (scale <= 1.001 && !this.zoomX && !this.zoomY)) {
+    // 两条路都要给：网页渲染（回放/软解）靠这里的 transform；硬解画面挂在原生层上，
+    // CSS 压不到它，靠 updateNativeBounds 把倍数传过去。只给原生那条路的话，
+    // 一旦原生层没跟上，用户看到的就是「完全不能缩放」。
+    if (scale <= 1.001 && !this.zoomX && !this.zoomY) {
       video.style.transform = '';
     } else {
       video.style.transformOrigin = 'center center';
       video.style.transform = `translate(${this.zoomX}px, ${this.zoomY}px) scale(${scale})`;
     }
-    if (nativePaint) this.updateNativeBounds(true);
+    if (nativeHevc) this.updateNativeBounds(this.nativeVisible);
   }
 
   /// 平移不要拖出画面边界，否则放大后一拖就跑成黑屏。

@@ -1,6 +1,5 @@
 package io.mijiadesktop.monitor
 
-import android.graphics.Outline
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -9,7 +8,6 @@ import android.view.LayoutInflater
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -132,14 +130,6 @@ class NativeVideoOverlay(private val activity: MainActivity) {
       clipChildren = true
       clipToPadding = false
       visibility = View.GONE
-      // clipChildren 在某些机型上对 TextureView 的独立渲染层不生效，再加一道轮廓裁剪兜底，
-      // 保证放大后的画面被死死卡在视频区域内，不会压到工具行和下面的卡片。
-      outlineProvider = object : ViewOutlineProvider() {
-        override fun getOutline(target: View, outline: Outline) {
-          outline.setRect(0, 0, target.width, target.height)
-        }
-      }
-      clipToOutline = true
     }
     val view: View = LayoutInflater.from(activity)
       .inflate(R.layout.native_player, frame, false)
