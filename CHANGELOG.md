@@ -1,3 +1,15 @@
+## 未发布
+
+按审查报告里「值得借鉴的上游做法」补齐安卓侧的发布与合规链路（本轮不发包，随下个版本一起出）。
+
+- 安卓发版改成三段式 `.github/workflows/android-release.yml`：package（按 `android-version.json` 出包）→ verify（验签 + 生成清单）→ publish（建 release 后反查资产）。后一段看不到前一段成功就不会跑；签名材料走仓库 Secrets，缺任何一项 package 直接失败，不会产出未签名的包。
+- 出包后的验签与清单生成固化成 `scripts/verify-apk.mjs`：只认 APK 字节，校验包名、versionCode/versionName 与 `android-version.json` 一致、签名证书 SHA-256 是发布证书，并用真实字节算出 `size`/`sha256` 写进 `android-latest.json`（同时补上 `versionCode`/`file`/`url` 字段）。已对 1.3.58 的 APK 实跑通过。
+- 工具链版本与哈希固定：新增 `tools/toolchain.json` 与 `scripts/check-toolchain.mjs`，核对 Gradle 9.6.1、NDK 27.2.12479018、build-tools 34.0.0、JDK 17，以及 `gradle-wrapper.jar` 的 SHA-256。安卓 CI 与发版 workflow 都会先过这一关，避免同版本号出出不同字节。
+- 安卓仓库补 Dependabot：npm / cargo / gradle / github-actions 四路，npm 与 cargo 周更并分组 minor/patch，gradle 与 actions 月更。
+- workflow 卫生：`android-check.yml` 与新增的 `android-release.yml` 里所有 action 都钉到提交 SHA（与桌面仓库同一批固定值）。
+- 许可与署名口径写清：`docs/THIRD_PARTY_NOTICES.md` 新增「工程脚本与工作流」一节，`LICENSE` 增加指向该声明与 `licenses/` 归档的说明。
+- 新增 `docs/ANDROID_RELEASE.md`：三段式怎么跑、需要哪四个 Secret、environment 审批怎么开、双端同步怎么核。
+
 ## 1.3.58 — 2026-12-31（安卓）
 
 - 回放片段预览自动生成：进入存储卡回放、切换日期、往下滚到新片段时，等 0.6 秒没有新动作，就自动给当前屏幕里还没有封面的片段各抓一张（一屏最多 8 段、串行抓帧），不用再点「生成预览」。抓图在后台顺序进行，进度写进诊断日志；用户点某段或点「下载这一分钟」会立刻让自动预览让路，不会两边抢同一路码流。

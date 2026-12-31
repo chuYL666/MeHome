@@ -11,6 +11,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "source:check": "node scripts/check-source.mjs",
+    "toolchain:check": "node scripts/check-toolchain.mjs",
+    "verify:apk": "node scripts/verify-apk.mjs",
     "capabilities:check": "node scripts/check-capability-matrix.mjs",
     "icons:generate": "node scripts/generate-brand-icons.mjs",
     "version:set": "node scripts/version.mjs",
