@@ -3,11 +3,10 @@
   "notes": "安全更新。修复一些 bug。",
   "assetName": "mijia-android-1.3.61-arm64.apk",
   "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.61/mijia-android-1.3.61-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.61/mijia-android-1.3.61-arm64.apk",
   "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.61/mijia-android-1.3.61-arm64.apk",
   "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.61/mijia-android-1.3.61-arm64.apk",
-  "size": 13430576,
-  "sha256": "8c28cec5f5b9d2e8923d586b561468bf2301624308ed786433260603e1568ef2",
+  "size": 13385094,
+  "sha256": "aff4bb3a1871af48cb92cdd24265a3e876c0ab8417a46d063bca97b30bb9d8e4",
   "versionCode": 10361,
   "file": "mijia-android-1.3.61-arm64.apk",
   "url": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.61/mijia-android-1.3.61-arm64.apk"

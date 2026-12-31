@@ -47,8 +47,8 @@ const bundles = run('unzip', ['-Z1', apk])
   .map((line) => line.trim())
   .filter((line) => /^assets\/assets\/index-.*\.js$/.test(line));
 if (!bundles.length) throw Error('APK 里没有前端产物（assets/assets/index-*.js），前端没被嵌进包。');
-const tag = `mehome-app-version:${controlled.versionName}`;
-if (!bundles.some((bundle) => run('unzip', ['-p', apk, bundle]).includes(tag))) {
+const versionTag = `mehome-app-version:${controlled.versionName}`;
+if (!bundles.some((bundle) => run('unzip', ['-p', apk, bundle]).includes(versionTag))) {
   throw Error(`APK 里的前端版本不是 ${controlled.versionName}：构建时前端没有按 android-version.json 重新打包。请用 bash scripts/build-android.sh 出包，不要只跑一次 gradle。`);
 }
 
