@@ -81,6 +81,12 @@ export function clearPoints(homeId:string):void{
  const store=readStore();delete store[homeId];writeStore(store);
 }
 
+/** 退出登录时整段清掉：采样按 homeId 存，换账号后不该继承上一个账号的曲线。
+ *  保留采样却不换号是本机自己用的情况，那种情况不会走到登出。 */
+export function clearAllPoints():void{
+ try{localStorage.removeItem(STORAGE_KEY);}catch{/* 存不下也不影响退出。 */}
+}
+
 /** 后端按指标各返回一条云端时序（时间戳是秒）。 */
 export interface DashboardSample{at:number;value:number}
 export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null;/** 此刻的功率（W），拿不到就不填。 */power?:number|null;/** 这台设备近 14 天的日用电量（kWh），数据源切到单台时画趋势用。 */days?:{at:number;value:number}[];/** 本次没读到，用的是上一次成功取到的读数。 */stale?:boolean}

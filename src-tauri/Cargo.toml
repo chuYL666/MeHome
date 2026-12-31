@@ -39,6 +39,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 base64 = "0.22"
 num-bigint = "0.4"
 num-traits = "0.2"
+# 用途见本文件内的 RustCrypto 兼容说明
 sha1 = "0.10"
 sha2 = "0.10"
 rand = "0.8"
@@ -63,6 +64,9 @@ subtle = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 zeroize = "1"
 ring = "0.17.14"
+# 下面几个 RustCrypto 老代际（0.9/0.10）是为了对上设备端的协议参数而固定住的：
+# salsa20/chacha20 用于摄像头本地加密会话的固定算法族，md-5/sha1 用于云端旧接口的签名摘要，
+# 都是「对端只认这套算法」的兼容需要，不是欠升级。升级前先确认对应设备/接口是否接受新参数。
 salsa20 = "0.10.2"
 chacha20 = "0.9.1"
 flate2 = "1"
@@ -71,6 +75,7 @@ sm2 = { version = "0.14", default-features = false, features = ["pke", "getrando
 sm3 = "0.5"
 sm4 = "0.5"
 cbc = { version = "0.1.2", features = ["alloc"] }
+# 用途见本文件内的 RustCrypto 兼容说明
 md-5 = "0.10"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 tauri-plugin-notification = { version = "2.8.1", optional = true }

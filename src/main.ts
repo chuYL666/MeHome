@@ -89,7 +89,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent,deviceCardWorking} from './home-cards';
-import {appendPoint,cardPowerText,cardPowerWatts,climateCandidate,collectMetrics,dashboardCardList,dashboardSection,loadPoints,mergeHistory,type DashboardCard,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,clearAllPoints,cardPowerText,cardPowerWatts,climateCandidate,collectMetrics,dashboardCardList,dashboardSection,loadPoints,mergeHistory,type DashboardCard,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -4886,6 +4886,12 @@ export class App {
       this.session = undefined;this.accountProfile=undefined;this.profileError=false;this.homes = []; this.selectedHomeId = ''; this.snapshot = undefined;
       this.households.setAccount(null);
       this.clearPanel(); this.resetLocalView(); this.homeError = undefined; this.sessionNotice = undefined; this.loginError = undefined; this.loginState = 'idle'; this.homeBusy = false;
+      // 账号级的本地痕迹跟着一起清：温湿度采样、电网页签的户号、默认音箱、网格视图。
+      // 不清的话换一个账号登录，界面上还会带着上一个账号的选择和历史曲线。
+      clearAllPoints();
+      for (const key of ['mijia.desktop.grid.v1', 'mijia.dashboard-energy-source.v1', 'mijia.music-speaker.v1']) {
+        try { localStorage.removeItem(key); } catch { /* 清不掉不影响退出。 */ }
+      }
     } catch (error) { this.homeError = normalizeError(error); }
     this.logoutBusy = false; this.render();
   }

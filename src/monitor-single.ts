@@ -29,17 +29,17 @@ notice.style.cssText='position:fixed;inset:auto 0 0 0;z-index:20;margin:0;paddin
 host.append(notice);
 
 let target='';
-let homeId='';
-let generation=0;
 
-/** 会话走窗口自己那套命令：每台摄像头一个独立注册表，不打断监控墙和桌面卡片。 */
+/** 会话走窗口自己那套命令：每台摄像头一个独立注册表，不打断监控墙和桌面卡片。
+ *  一律用调用方给的 context（开这条会话时的 homeId/generation），不再读窗口里的可变全局值：
+ *  家庭切换或代次刷新之后，旧会话仍能被它自己的工作代次停掉，不会等超时。 */
 const transport:MonitorTransport={
- create:(_context,dids)=>api.monitorSingleCreate(homeId,generation,dids),
- read:(_context,id)=>api.monitorSingleRead(homeId,generation,id),
- retry:(_context,id,did)=>api.monitorSingleRetry(homeId,generation,id,did),
- stop:(_context,id)=>api.monitorSingleStop(homeId,generation,id),
- command:(_context,id,did,revision,operation)=>api.monitorSingleCommand({homeId,generation,viewerId:id,did,revision},operation),
- screenshot:(_context,id,did,revision,png)=>api.monitorSingleScreenshot({homeId,generation,viewerId:id,did,revision},png),
+ create:(c,dids)=>api.monitorSingleCreate(c.homeId,c.generation,dids),
+ read:(c,id)=>api.monitorSingleRead(c.homeId,c.generation,id),
+ retry:(c,id,did)=>api.monitorSingleRetry(c.homeId,c.generation,id,did),
+ stop:(c,id)=>api.monitorSingleStop(c.homeId,c.generation,id),
+ command:(c,id,did,revision,operation)=>api.monitorSingleCommand({homeId:c.homeId,generation:c.generation,viewerId:id,did,revision},operation),
+ screenshot:(c,id,did,revision,png)=>api.monitorSingleScreenshot({homeId:c.homeId,generation:c.generation,viewerId:id,did,revision},png),
 };
 
 const wall=new MonitorWall(exit,error=>report(normalizeError(error).message),transport);
@@ -48,9 +48,11 @@ host.append(wall.root);
 wall.root.addEventListener('contextmenu',event=>{event.preventDefault();event.stopImmediatePropagation();},true);
 
 let flight:Promise<void>|undefined;
+let flightTarget='';
 function load():Promise<void>{
  if(flight)return flight;
  if(document.hidden)return Promise.resolve();
+ flightTarget=target;
  flight=(async()=>{
   try{
    const session=await api.session();
@@ -62,17 +64,22 @@ function load():Promise<void>{
    const catalog=await api.monitorCatalog();
    const household=catalog.homes.find(entry=>!entry.error&&entry.devices.some(device=>device.did===target));
    if(!household){report('这台摄像头已不在账号里，请回到看板重新双击打开。');return;}
-   homeId=household.home.id;generation=catalog.generation;
    notice.hidden=true;
    const name=household.devices.find(device=>device.did===target)?.name;
    if(frameTitle&&name)frameTitle.textContent=`MeHome监控 · ${name}`;
+   // 花名册到手时窗口可能已经最小化：这时再排一次版就会把视频流重新拉到后台跑。
+   if(document.hidden)return;
    // 九宫格的勾选（excluded）不影响独立窗口：把排除名单清掉再交给监控墙。
    const everything:MonitorCatalog={...catalog,homes:catalog.homes.map(entry=>({...entry,excludedDeviceIds:[]}))};
    // 先定好只看这一台，再喂花名册：第一次排版就不会为其它摄像头建会话。
    wall.isolate(target);
    wall.updateAll(everything);
   }catch(error){report(normalizeError(error).message);}
- })().finally(()=>{flight=undefined;});
+ })().finally(()=>{
+  flight=undefined;
+  // 这一轮在途时用户又双击了另一台：去重不能把新目标吞掉，立刻按新目标补跑一次。
+  if(target!==flightTarget&&!document.hidden)void load();
+ });
  return flight;
 }
 

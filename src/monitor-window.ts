@@ -146,6 +146,8 @@ function load():Promise<void>{
    const session=await api.session();
    if(!session.loggedIn){wall.close();report('请先在米家窗口登录小米账号。');return;}
    const catalog=await api.monitorCatalog();
+   // 花名册到手时窗口可能已经最小化：再喂一次排版就会把 16 路视频又拉到后台。
+   if(document.hidden){wall.close();return;}
    const homeId=await api.monitorWindowHome();
    homes=catalog.homes;currentHome=homeId??'';
    homeButton.textContent=currentHome?`家庭 · ${homeName(currentHome)}`:'切换家庭';

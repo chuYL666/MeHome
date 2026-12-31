@@ -650,6 +650,10 @@ function xiaoyiSection(host: XiaoyiHost): HTMLElement {
     section.append(xiaoyiLoginForm(host, state, failure));
     return section;
   }
+  // 登录成功过一次，上一次的 6 位验证码就作废：不清的话下次打开表单会预填旧码，
+  // 用户以为是新发的码，提交必然失败。手机号保留，方便下次登录。
+  xiaoyiCodeDraft = '';
+  xiaoyiLoginOpen = false;
   const gateway = element('span', `third-party-gateway${state.connected ? ' is-online' : ''}`, state.connected ? '已连接小翼管家云' : '小翼管家云连接未建立');
   section.append(providerToolbar(`小翼管家 / 天翼看家 · ${state.account ?? '已登录'}`, gateway, host.busy() || state.loading, () => { void host.refresh(); }, () => { void host.logout(); }));
   if (failure) section.append(element('p', 'third-party-error', failure));

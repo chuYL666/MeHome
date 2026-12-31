@@ -54,7 +54,8 @@ export function showCameraDiagnostics(owner:HTMLElement,did:string,name:string):
   if(!panel.isConnected)return;
   view.lines=lines;
   body.textContent=lines.length?lines.join('\n'):'暂无此摄像头的日志。请重现一次黑屏或连接失败后再点测试。';
-  if(lines.length)void copyText();
+  // 打开诊断不再自动往剪贴板塞东西：剪贴板是别的程序也能读到的地方，
+  // 用户没点「复制日志」就不该有内容进去。要复制时按钮一直在。
  }).catch(error=>{
   if(!panel.isConnected)return;
   view.error=normalizeError(error).message;
