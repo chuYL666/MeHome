@@ -635,6 +635,8 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 .tile .state .retry:active { transform: scale(.96); }
 .tile:not(.expanded):not(.theater) .state { top: 0; }
 .tile.live .state { display: none; }
+/* 回放出画面后同样要收遮罩：回放不是 live，光靠 .live 收不掉，“正在载入录像”会一直盖住画面。 */
+.tile.pb-frame .state { display: none; }
 .tile.error .state { color: #FFB4AB; }
 
 .tile.expanded {

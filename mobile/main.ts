@@ -1043,6 +1043,9 @@ class Tile {
     this.frameSeq = (this.frameSeq || 0) + 1;
     if (this.playbackMode && this.frameSeq === (this.playbackFrameBase || 0) + 1) {
       this.pbNote(`回放首帧 codec=${codec ?? '未知'} keyframe=${keyframe === true}`);
+      // 帧已经到了：立刻撤掉“正在载入录像”的遮罩，别让它继续盖着画面。
+      // 后端在回放期间仍可能报 live，setState 会拦掉，所以这里直接按“出帧”切状态。
+      if (this.stateName === 'waiting-frame') this.setState('playing', '');
     }
     if (!this.push) {
       if (this.queue.length < 24) this.queue.push(buffer);
@@ -1081,6 +1084,8 @@ class Tile {
     this.stateName = state;
     this.live = state === 'live';
     this.root.classList.toggle('live', this.live);
+    // 回放出了第一帧也要把遮罩收掉：回放不是 live，靠 .live 收不掉。
+    this.root.classList.toggle('pb-frame', state === 'live' || state === 'playing');
     this.root.classList.toggle('error', state === 'error');
     if (nativeHevc && this.codecName === 'hevc') {
       if (this.live) this.showNative();
