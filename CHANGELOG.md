@@ -1,3 +1,10 @@
+## 1.3.62
+
+安全更新。修复一些 bug。
+
+- 修掉 1.3.61 安装后闪退：那一版开了 AGP 的 R8 优化，`app.tauri.TauriActivity` 被合并改名，原生库按固定类名找不到它，一启动就崩。发布包先关掉优化，并补上 `app.tauri.**` 的 keep 规则。
+- `verify-apk.mjs` 加一道闸门：解包确认 dex 里仍有 `TauriActivity`，缺了直接拦住。
+
 ## 1.3.61
 
 安全更新。修复一些 bug。

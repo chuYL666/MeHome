@@ -66,9 +66,10 @@ android {
         }
         getByName("release") {
             signingConfig = signingConfigs.getByName("mijia")
-            optimization {
-               enable = true
-            }
+            // 1.3.61 打开 AGP 的 R8 优化后，app.tauri.TauriActivity 被合并/改名，
+            // 原生库经 JNI 按固定类名查找它，启动就闪退。发布包先关掉优化，
+            // 需要开时先把 app.tauri.** 的 keep 规则补齐并实机验证。
+            isMinifyEnabled = false
             // 显式清单，不再 fileTree 全量收集，避免误纳无关 .pro（审查报告 L6）。
             proguardFiles("proguard-rules.pro")
         }
