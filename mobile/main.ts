@@ -369,6 +369,10 @@ class Tile {
     this.thumbBusy = false;
     // 自动生成预览：谁在驱动起播、以及去抖定时器。
     this.thumbDriving = false;
+    // 用户中途自己点了片段：自动预览要立刻让位，收尾时也不能把用户踢回直播。
+    this.thumbInterrupted = false;
+    // 用户主动挑了片段之后的一段时间内不再自动补预览，避免又抢同一路码流。
+    this.thumbSuppressUntil = 0;
     this.autoThumbTimer = 0;
     this.gridEntries = [];
     this.toolsNode = undefined;
@@ -385,6 +389,9 @@ class Tile {
     this.toolError = '';
     this.playbackRebuildTimer = 0;
     this.waitingKeyframe = true;
+    // 等关键帧的起点与起播时的帧号：关键帧标记缺失或一路码流压根没来，都要有出口。
+    this.waitingKeyframeSince = 0;
+    this.playbackFrameBase = 0;
     // 一路摄像头反复断流时，限制播放器重建次数；超过预算就停在黑屏 + 重试，
     // 避免无休止创建 MSE 解码器把 WebView 拖崩。
     this.rebuildTimes = [];
@@ -1026,10 +1033,17 @@ class Tile {
     // 刚重建完的 MSE 必须从关键帧开始喂。若第一批里混进了旧流的 P 帧，
     // Android 的硬件解码器可能直接崩掉，表现为黑屏后闪退。
     if (this.waitingKeyframe) {
-      if (keyframe !== true) return;
+      // 有些固件的回放流关键帧标记不完整，等不到就永远停在“正在载入录像”。
+      // 3.5 秒还没关键帧就接受普通帧，先让画面出来。
+      const waited = Date.now() - (this.waitingKeyframeSince || 0);
+      if (keyframe !== true && waited < 3500) return;
+      if (keyframe !== true) this.pbNote(`等关键帧超时 ${waited}ms，先用普通帧起播`);
       this.waitingKeyframe = false;
     }
     this.frameSeq = (this.frameSeq || 0) + 1;
+    if (this.playbackMode && this.frameSeq === (this.playbackFrameBase || 0) + 1) {
+      this.pbNote(`回放首帧 codec=${codec ?? '未知'} keyframe=${keyframe === true}`);
+    }
     if (!this.push) {
       if (this.queue.length < 24) this.queue.push(buffer);
       return;
@@ -1978,7 +1992,7 @@ class Tile {
     try {
       for (const clip of pending) {
         if (this.destroyed || this.downloading || !this.thumbBusy) break;
-        await this.startPlayback(clip, 0);
+        await this.startPlayback(clip, 0, true);
         await this.waitFirstFrame(6000);
         await this.captureClipThumbnail(clip, true);
         done += 1;
@@ -1988,13 +2002,20 @@ class Tile {
     } catch (error) {
       flash(`生成预览：${error?.message || error}`);
     } finally {
+      const interrupted = this.thumbInterrupted;
+      this.thumbInterrupted = false;
       this.thumbBusy = false;
       this.thumbBurst = false;
       this.thumbDriving = false;
       this.paintTools();
       this.paintDownload();
       if (this.downloading) return;
-      if (resume && this.playbackMode) void this.startPlayback(resume, 0);
+      // 用户已经自己点了片段：既别抢回原来的段，也别把回放关掉退回直播。
+      if (interrupted) {
+        this.pbNote('自动预览已让位给用户选择');
+        return;
+      }
+      if (resume && this.playbackMode) void this.startPlayback(resume, 0, true);
       else if (this.playbackMode) void this.togglePlayback();
     }
   }
@@ -2012,6 +2033,7 @@ class Tile {
 
   async autoThumbs() {
     if (this.destroyed || this.downloading || this.thumbBusy) return;
+    if (Date.now() < (this.thumbSuppressUntil || 0)) return;
     if (!this.clipsNode || !this.clipsNode.isConnected) return;
     const pending = this.visibleClips().filter(
       (clip) => !thumbStore.has(thumbKey(this.device.did, this.lens, clip.start)),
@@ -2066,15 +2088,20 @@ class Tile {
     }
   }
 
-  async startPlayback(clip, offset = 0) {
+  async startPlayback(clip, offset = 0, fromThumbs = false) {
     if (!this.playHook) return;
-    if (this.thumbBusy && !this.thumbDriving) {
+    if (this.thumbBusy && !fromThumbs) {
       // 用户自己点了别的段：先把自动生成预览停掉，别两边抢同一路码流。
+      // 以前这里只认 thumbDriving，自动预览驱动时用户点击完全插不进来，
+      // 两边轮着起播，画面就一直在“正在载入录像”。
       this.thumbBusy = false;
       this.thumbBurst = false;
+      this.thumbDriving = false;
+      this.thumbInterrupted = true;
       this.paintTools();
       this.paintDownload();
     }
+    if (!fromThumbs) this.thumbSuppressUntil = Date.now() + 20000;
     this.pbNote(`点片段 start=${clip.start} channel=${clip.channel ?? 0} dur=${clip.duration} offset=${offset}`);
     this.toolError = '';
     // 换到别的片段就把没结束的下载收尾，否则录的是半截另一段。
@@ -2099,6 +2126,8 @@ class Tile {
     this.queue = [];
     this.pendingRebuild = false;
     this.waitingKeyframe = true;
+    this.waitingKeyframeSince = Date.now();
+    this.playbackFrameBase = this.frameSeq || 0;
     // 回放画面仍由 WebView/MSE 渲染；先把原生实时层藏掉，避免盖住回放。
     if (nativeHevc) this.hideNative();
     this.setState('waiting-frame', '正在载入录像…');
@@ -2109,13 +2138,21 @@ class Tile {
         await this.playHook(clip, offset);
       } catch (error) {
         const reason = `${error?.message || error}`;
-        // 前端按天缓存片段、后端只保留一份索引：切过日期或通道重建过之后，
-        // 这段就匹配不上。先重新拉一次索引（后端会重填），再试一次。
-        if (!/索引|播放位置无效/.test(reason)) throw error;
-        this.pbNote(`索引不匹配，刷新索引后重试：${reason}`);
-        const clips = await this.playbackHook?.();
-        if (clips?.length && !this.clipsNode?.classList.contains('hidden')) this.renderClips(clips);
-        await this.playHook(clip, offset);
+        // 连点两段时后端还在等上一项的确认，稍等一下重发即可，不必让用户看到报错。
+        if (/正在等待上一项操作确认/.test(reason)) {
+          this.pbNote('上一项操作还没确认，600ms 后重发');
+          await wait(600);
+          await this.playHook(clip, offset);
+        } else if (/索引|播放位置无效/.test(reason)) {
+          // 前端按天缓存片段、后端只保留一份索引：切过日期或通道重建过之后，
+          // 这段就匹配不上。先重新拉一次索引（后端会重填），再试一次。
+          this.pbNote(`索引不匹配，刷新索引后重试：${reason}`);
+          const clips = await this.playbackHook?.();
+          if (clips?.length && !this.clipsNode?.classList.contains('hidden')) this.renderClips(clips);
+          await this.playHook(clip, offset);
+        } else {
+          throw error;
+        }
       }
       this.pbNote('回放命令已下发');
       // 画面出第一帧后抓一张当这段的封面，回放网格下次就能显示缩略图。
@@ -2137,12 +2174,12 @@ class Tile {
         window.setTimeout(() => this.audioHook?.(true), 350);
       }
       window.clearTimeout(this.playbackRebuildTimer);
+      const frameBase = this.playbackFrameBase;
       this.playbackRebuildTimer = window.setTimeout(() => {
         if (this.destroyed || !this.playbackMode || this.live) return;
-        // 10 秒还没有任何新流关键帧，说明这一路回放没起来，给一个明确出口。
-        if (!this.pendingRebuild && !this.feedSuspended) {
-          this.showRetry('回放没有出画面，点重试');
-        }
+        // 10 秒这一路连一帧都没来，说明回放没起来：必须给一个明确出口，
+        // 不能让它永远停在“正在载入录像”。
+        if ((this.frameSeq || 0) <= frameBase) this.showRetry('回放没有出画面，点重试');
       }, 10000);
     } catch (error) {
       const reason = `${error?.message || error}`;
