@@ -1,14 +1,14 @@
 {
-  "version": "1.3.58",
-  "notes": "回放里的每一格不用再点「生成预览」：进入存储卡回放、切换日期或往下滚到新片段，松手 0.6 秒就自动给当前屏幕还没有封面的片段抓图（一屏最多 8 段、串行进行），点某段或点「下载这一分钟」时自动预览立刻让路。检查更新新增「跳过这个版本」，同一条提示不再反复弹；弹窗标题写明「当前 v…」，一眼看出手机里跑的是哪一版。",
-  "assetName": "mijia-android-1.3.58-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
-  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
-  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk",
-  "size": 13403412,
-  "sha256": "7c296f92f50ee12668a80ccc33995dd1b06dcbd1f4e18625f411955c967476cd",
-  "versionCode": 10358,
-  "file": "mijia-android-1.3.58-arm64.apk",
-  "url": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.58/mijia-android-1.3.58-arm64.apk"
+  "version": "1.3.59",
+  "notes": "安全更新。修复一些 bug。",
+  "assetName": "mijia-android-1.3.59-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.59/mijia-android-1.3.59-arm64.apk",
+  "mirrorPagesUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.59/mijia-android-1.3.59-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.59/mijia-android-1.3.59-arm64.apk",
+  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.59/mijia-android-1.3.59-arm64.apk",
+  "size": 13403416,
+  "sha256": "d9a3c8880380aa042c29dd8540c15e148eab1c8656962d7baebf884ae30889ec",
+  "versionCode": 10359,
+  "file": "mijia-android-1.3.59-arm64.apk",
+  "url": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.59/mijia-android-1.3.59-arm64.apk"
 }
