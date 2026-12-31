@@ -94,14 +94,15 @@ fn swap_halves(text: &str, halfway: usize) -> String {
     String::from_utf16_lossy(&merged)
 }
 
-fn half_len(text: &str) -> usize {
-    // 网页播放器用 Math.ceil(len/2)，这里保持一致。
+fn decrypt_half_len(text: &str) -> usize {
+    // 与和家亲同一套 _paramStr_ 协议：加密在 floor(len/2) 切分
+    // （JS substring(len/2) 截断），解密的逆切分点是 ceil(len/2)。
     text.encode_utf16().count().div_ceil(2)
 }
 
 /// 把 JSON 明文加密成 `_paramStr_`：交换前后半 → JS escape → Base64 → 前置 10 位随机串。
 pub fn encrypt_param(plaintext: &str) -> String {
-    let swapped = swap_halves(plaintext, half_len(plaintext));
+    let swapped = swap_halves(plaintext, plaintext.encode_utf16().count() / 2);
     let escaped = js_escape(&swapped);
     let encoded = base64::engine::general_purpose::STANDARD.encode(escaped.as_bytes());
     let digits: String = {
@@ -124,10 +125,7 @@ pub fn decrypt_param(encrypted: &str) -> String {
         Err(_) => return String::new(),
     };
     let unescaped = js_unescape(&String::from_utf8_lossy(&decoded));
-    // 加密时在 ceil(len/2) 处切分，解密的逆切分点是 len - ceil(len/2)；
-    // 奇数长度时两者差 1，用同一个切分点会整体错位一个字符。
-    let total = unescaped.encode_utf16().count();
-    swap_halves(&unescaped, total - half_len(&unescaped))
+    swap_halves(&unescaped, decrypt_half_len(&unescaped))
 }
 
 // ==================== 签名 ====================

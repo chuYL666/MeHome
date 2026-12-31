@@ -299,8 +299,8 @@ impl AnnexBParser {
             self.needs_params = false;
         }
         data.extend_from_slice(&current);
-        // 起始码 4 字节 + NAL 头至少 2 字节；更短的不是完整访问单元。
-        if data.len() < 6 {
+        // 丢弃退化/垃圾帧：真实访问单元带参数集，远大于 8 字节。
+        if data.len() < 8 {
             return None;
         }
         Some(AccessUnit { data, keyframe })
@@ -386,11 +386,11 @@ mod tests {
     #[test]
     fn parser_skips_trailing_zero_padding() {
         let mut frame = Vec::new();
-        push_nalu(&mut frame, &[0x26, 0x01, 0xaf]);
+        push_nalu(&mut frame, &[0x26, 0x01, 0xaf, 0x11, 0x22]);
         frame.extend_from_slice(&[0, 0, 0]);
         let mut parser = AnnexBParser::default();
         let unit = parser.push(&frame).expect("unit");
-        assert!(unit.data.ends_with(&[0x26, 0x01, 0xaf]));
+        assert!(unit.data.ends_with(&[0x26, 0x01, 0xaf, 0x11, 0x22]));
     }
 
     #[test]
