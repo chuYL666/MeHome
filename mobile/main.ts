@@ -287,11 +287,6 @@ function rememberThumb(key, url) {
 function pad2(value) {
   return String(value).padStart(2, '0');
 }
-/// 片段起始时刻，回放网格上的大字时间。
-function recentTimeLabel(start) {
-  const date = new Date(start * 1000);
-  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-}
 /// 有些固件把「是不是移动侦测」这一位一直写成 1，整天几百段全变移动，
 /// 于是判断一下：一天里超过 85% 都标了移动，就当这台机器没给可靠的事件标记。
 function eventReliable(rows) {
@@ -656,6 +651,10 @@ class Tile {
         this.reflowTheater();
         return;
       }
+      // 回放中点画面什么都不做：以前这里会取消放大状态，连带把回放页收起来，
+      // 看起来就是“点一下画面退回九宫格”，但代码流都还在跑。
+      // 退出回放只能点回放页左上角的返回键。
+      if (this.playbackMode) return;
       root.classList.toggle('expanded');
       // 放大页是整屏视图，底部「监控 / 看板」标签栏要让开。
       document.body.classList.toggle('tile-open', root.classList.contains('expanded'));
@@ -1529,11 +1528,11 @@ class Tile {
     timeline.addEventListener('pointerup', endDrag);
     timeline.addEventListener('pointercancel', endDrag);
 
-    // 片段网格：每张卡一个时段，播过的段会把封面缓存下来直接显示。
+    // 片段列表：一行一分钟，播过的段会把封面缓存下来直接显示。
     const scroll = document.createElement('div');
     scroll.className = 'pb-scroll';
     const grid = document.createElement('div');
-    grid.className = 'pb-grid';
+    grid.className = 'pb-grid pb-list';
     const empty = document.createElement('p');
     empty.className = 'pb-empty';
     empty.textContent = '这一天没有录像';
@@ -1578,21 +1577,26 @@ class Tile {
           hourglass.className = 'pb-glyph';
           thumb.append(hourglass);
         }
-        const bg = document.createElement('b');
-        bg.className = 'pb-bgtime';
-        bg.textContent = `${recentTimeLabel(clip.start)}`;
-        thumb.append(bg);
+        // 一分钟一行：左边小封面，中间时段文字，右边下载键。
+        // 大封面一格一格铺开在这个屏里太占地方，一屏只能看四五段，
+        // 列表一屏能看到十几段，翻时间也快。
+        const text = document.createElement('span');
+        text.className = 'pb-rowtext';
+        const range = document.createElement('span');
+        range.className = 'pb-range';
+        range.textContent = clipRange(clip);
+        const sub = document.createElement('span');
+        sub.className = 'pb-sub';
+        const minutes = Math.max(1, Math.round((clip.duration || 60) / 60));
+        sub.textContent = `${minutes}分`;
         if (isEvent) {
           const badge = document.createElement('u');
-          badge.className = 'pb-badge';
+          badge.className = 'pb-badge inline';
           badge.textContent = '移动';
-          thumb.append(badge);
+          sub.append(badge);
         }
-        const meta = document.createElement('span');
-        meta.className = 'pb-meta';
-        const minutes = Math.max(1, Math.round((clip.duration || 60) / 60));
-        meta.textContent = `${clipRange(clip)} · ${minutes}分`;
-        card.append(thumb, meta);
+        text.append(range, sub);
+        card.append(thumb, text);
         card.addEventListener('click', (event) => {
           event.stopPropagation();
           for (const other of grid.children) other.classList.remove('on');
@@ -1612,7 +1616,7 @@ class Tile {
           card.classList.add('on');
           void this.startDownload(clip);
         });
-        thumb.append(down);
+        card.append(down);
         grid.append(card);
         entries.push({ clip, card });
       }

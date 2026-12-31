@@ -1,13 +1,13 @@
 {
-  "version": "1.3.64",
+  "version": "1.3.65",
   "notes": "安全更新。修复一些 bug。",
-  "assetName": "mijia-android-1.3.64-arm64.apk",
-  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.64/mijia-android-1.3.64-arm64.apk",
-  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.64/mijia-android-1.3.64-arm64.apk",
-  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.64/mijia-android-1.3.64-arm64.apk",
-  "size": 29207207,
-  "sha256": "cce39390054457ba101ca1580f36b7fb5b00bab97bb7c771dc09ce220475a096",
-  "versionCode": 10364,
-  "file": "mijia-android-1.3.64-arm64.apk",
-  "url": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.64/mijia-android-1.3.64-arm64.apk"
+  "assetName": "mijia-android-1.3.65-arm64.apk",
+  "mirrorUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.65/mijia-android-1.3.65-arm64.apk",
+  "githubUrl": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.65/mijia-android-1.3.65-arm64.apk",
+  "giteeUrl": "https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/android-v1.3.65/mijia-android-1.3.65-arm64.apk",
+  "size": 29207331,
+  "sha256": "847c33f88aeb460e8fbc43ea7368d595931daa84ea4295d7d8a76717598aec88",
+  "versionCode": 10365,
+  "file": "mijia-android-1.3.65-arm64.apk",
+  "url": "https://github.com/chuYL666/MiHome-win/releases/download/android-v1.3.65/mijia-android-1.3.65-arm64.apk"
 }
