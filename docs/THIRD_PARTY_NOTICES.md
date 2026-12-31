@@ -25,6 +25,25 @@
 
 研究中接触过 GPL 的 mijia-api 和采用受限许可证的官方 Home Assistant 项目，仅用于识别接口和许可边界；产品没有复制、移植或链接它们的代码，也没有使用官方 Home Assistant OAuth 客户端凭据。原始研究克隆、反编译材料、账号资料与历史记录不属于本仓库发布资源。
 
+## 工程脚本与工作流
+
+`scripts/` 下的版本校验（`version.mjs`）、发布产物与清单（`release-artifacts.mjs`、
+`publish-release.mjs`）、发布后自检（`verify-published-release.mjs`）、APK 验签与清单生成
+（`verify-apk.mjs`）、工具链固定（`check-toolchain.mjs`）、许可清单（`generate-notices.mjs`）
+以及 `.github/workflows/` 里的流程，都是本项目的原创实现，版权归本项目 contributors，按 MIT 发布。
+它们只处理本项目自己的产物，不包含上游项目的代码。
+
+如果以后直接从某个上游仓库复制脚本、workflow 片段或构建片段进本仓库，必须同时做到两件事，
+否则不许合入：
+
+1. 在复制过来的文件头保留上游的版权行与许可标识（例如 `SPDX-License-Identifier: MIT`,
+   `Copyright (c) <年份> <上游作者>`），不要抹掉；
+2. 在本节登记上游仓库地址、固定提交、复制了哪些文件、上游用的是哪种许可。
+
+判断标准按许可条文来：MIT 只要求「复制实质部分时保留版权与许可声明」，不要求未复制任何代码的
+项目在 LICENSE 里挂上别人名字。本仓库目前没有复制上游代码，因此 `LICENSE` 只保留本项目版权行，
+这里的登记与 `licenses/` 归档已经覆盖了实际发生的引用。
+
 ## 依赖
 
 项目使用官方 Rust MCP SDK（rmcp，Apache-2.0）、Tauri 自启与单实例插件，以及 Axum、rustls、image 等依赖。MCP 仅提供本机连接，已移除局域网服务器及证书生成依赖。相应版本及许可原文随依赖清单更新。视频优先使用系统播放路径，失败时使用随包的最小 FFmpeg 9.0.2 动态库（LGPL-2.1-or-later），不启用 GPL、nonfree 或网络协议。对应源码、许可、构建命令和哈希在 media-decoder 目录中提供；本项目未修改 FFmpeg 源码。详见 [VIDEO_PLAYBACK.md](VIDEO_PLAYBACK.md)。

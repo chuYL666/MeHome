@@ -1,3 +1,13 @@
+## 未发布
+
+按 2026-12-30 代码审查报告里「值得借鉴的上游做法」补齐发版与合规链路（本轮不发包，随下个版本一起出）。
+
+- 版本一致性覆盖到产物清单：`npm run version:check` 现在还会核对 `release-assets/latest.json` 与 `latest-mehome.json` 的版本号（只在本次确实出过包时检查，靠 `SHA256.json` 的版本落款判定），以及安卓分支特有的 `android-latest.json` 与 `android-version.json` 的 versionName/versionCode。以前清单和包对不上只能等用户点更新失败才发现。
+- 发版三段式补上最后一段：新增 `scripts/verify-published-release.mjs`，发布完成后把发行版上的 8 个资产逐个下回来，核对字节数与 SHA-256 是否与 `SHA256.json` 一致，并确认两份清单都指向本版 tag、每个平台都有签名、URL 都落在已校验的资产里。已对 v1.8.18 的真实线上资产跑通（8 个资产全部一致）。
+- 依赖许可清单可以校验漂移：`node scripts/generate-notices.mjs --check`（`npm run licenses:check`）只比对不写盘，CI 里 `cargo fetch --locked` 之后跑一次（非阻塞），依赖变更忘了重新生成清单不会再悄悄过去。
+- 发版 job 绑到 `environment: release`：仓库第一次跑会自动创建这个环境、行为与以前一致；要在发版前多一道人工确认，去 Settings → Environments 配 Required reviewers 即可，不用改 workflow。
+- 许可与署名口径写清：`docs/THIRD_PARTY_NOTICES.md` 新增「工程脚本与工作流」一节，说明 `version.mjs`、`release-artifacts.mjs`、`verify-*.mjs`、`check-toolchain.mjs` 等为本项目原创；以后若直接复制上游脚本进仓库，必须在文件头保留上游版权行与 `SPDX-License-Identifier`，并登记上游仓库、固定提交与涉及文件。`LICENSE` 增加指向该声明与 `licenses/` 归档的说明——本项目是原创开发、未复制上游代码，所以版权行仍只有本项目，不虚构上游署名。
+
 ## 1.8.19 — 2026-12-31
 
 按 2026-12-30 代码审查报告做安全加固，重点是「凭据不外泄」和「常驻不泄漏」。

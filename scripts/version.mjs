@@ -18,6 +18,23 @@ if (arg === '--check') {
     reference.match(referenceVersion)?.[2]];
   if (!semver.test(version) || versions.some(value => value !== version)) throw Error('Project versions differ. Run npm run version:set -- <version>.');
   if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `v${version}`) throw Error('Release tag must exactly match the project version.');
+  // 发行产物里的两份更新清单（新旧命名各一份）必须跟着版本走，别让 1.8.3 及更早的客户端读到旧版或别的版本。
+  // 只校验本轮真的出过包的产物目录：SHA256.json 是 release-artifacts.mjs 的落款，
+  // 目录里留着的上一代文件不能拿来判定当前版本。
+  if (fs.existsSync('release-assets/SHA256.json') && json('release-assets/SHA256.json').version === version) {
+    for (const name of ['release-assets/latest.json', 'release-assets/latest-mehome.json']) {
+      if (!fs.existsSync(name)) continue;
+      const manifest = json(name);
+      if (manifest.version !== version) throw Error(`${name} reports ${manifest.version}, expected ${version}.`);
+    }
+  }
+  // 安卓分支额外带着 APK 更新清单与受控版本文件，同一次 version:check 一并核对。
+  if (fs.existsSync('android-latest.json')) {
+    const android = json('android-latest.json');
+    const controlled = fs.existsSync('android-version.json') ? json('android-version.json') : undefined;
+    if (controlled && android.version !== controlled.versionName) throw Error(`android-latest.json reports ${android.version}, expected ${controlled.versionName}.`);
+    if (controlled && Number(android.versionCode) !== Number(controlled.versionCode)) throw Error('android-latest.json versionCode differs from android-version.json.');
+  }
   console.log(`Version ${version}: all manifests and lockfiles match.`);
 } else {
   if (!arg || !semver.test(arg)) throw Error('Usage: npm run version:set -- 0.1.1 (or 0.2.0-beta.1)');

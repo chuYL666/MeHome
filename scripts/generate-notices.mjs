@@ -8,6 +8,14 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// --check 只比对不落盘：依赖变更后忘了重新生成清单，CI 会在这里红，而不是等到发版才对不上。
+const checkOnly = process.argv.includes('--check');
+const stale = [];
+const write = (target, content) => {
+  if (!checkOnly) return fs.writeFileSync(target, content);
+  const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : undefined;
+  if (current !== content) stale.push(path.relative(root, target));
+};
 const licenses = path.join(root, 'licenses');
 const cargoCandidate = path.join(os.homedir(), '.cargo', 'bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
 const cargo = process.env.CARGO || (fs.existsSync(cargoCandidate) ? cargoCandidate : 'cargo');
@@ -129,7 +137,7 @@ const inventory = {
   npm: npmRecords,
 };
 fs.mkdirSync(licenses, { recursive: true });
-fs.writeFileSync(path.join(licenses, 'dependency-inventory.json'), `${JSON.stringify(inventory, null, 2)}\n`);
+write(path.join(licenses, 'dependency-inventory.json'), `${JSON.stringify(inventory, null, 2)}\n`);
 const escape = text => String(text ?? '未声明').replaceAll('|', '\\|').replaceAll('\n', ' ');
 const textLinks = record => record.texts.length ? record.texts.map(f => `[${escape(path.basename(f.path))}](../${f.path})`).join('，') : '未取得原文';
 const lines = [
@@ -149,5 +157,10 @@ const lines = [
   '|---|---|---|---|---|',
   ...npmRecords.map(r => `| ${escape(r.name)} | ${escape(r.version)} | ${escape(r.license)} | ${escape(r.dependencyKind)} / ${r.installed ? '已安装' : '未安装'}${r.optional ? '（可选）' : ''} | ${textLinks(r)} |`), '',
 ];
-fs.writeFileSync(path.join(root, 'docs', 'DEPENDENCY_LICENSES.md'), lines.join('\n'));
+write(path.join(root, 'docs', 'DEPENDENCY_LICENSES.md'), lines.join('\n'));
+if (checkOnly) {
+  if (stale.length) throw new Error(`许可清单与当前依赖不一致：${stale.join('、')}。运行 npm run licenses 重新生成。`);
+  console.log('许可清单与当前依赖一致。');
+  process.exit(0);
+}
 console.log(JSON.stringify({ cargo: cargoRecords.length, npm: npmRecords.length, cargoWithoutTexts: cargoRecords.filter(r => !r.texts.length).map(r => `${r.name}@${r.version}`), installedNpmWithoutTexts: npmRecords.filter(r => r.installed && !r.texts.length).map(r => `${r.name}@${r.version}`), mplSourceArchives: cargoRecords.filter(r => r.sourceArchive).length }));

@@ -15,6 +15,7 @@
     "version:set": "node scripts/version.mjs",
     "version:check": "node scripts/version.mjs --check",
     "licenses": "node scripts/generate-notices.mjs",
+    "licenses:check": "node scripts/generate-notices.mjs --check",
     "mcp:docs": "node scripts/generate-mcp-guide.mjs",
     "mcp:docs:check": "node scripts/generate-mcp-guide.mjs --check"
   },

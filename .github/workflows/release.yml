@@ -89,6 +89,10 @@ jobs:
     name: Verify and prepare Windows release
     if: github.event_name == 'push' && !github.event.forced && !github.event.deleted
     needs: package
+    # 发版这一步绑到 environment：仓库第一次跑会自动创建名为 release 的环境（无保护规则，
+    # 行为与以前一致）；要加人工确认，去 Settings → Environments → release 配 Required reviewers。
+    environment:
+      name: release
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
@@ -110,3 +114,7 @@ jobs:
         run: node scripts/publish-release.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Re-download the published assets and verify size and SHA-256
+        run: node scripts/verify-published-release.mjs
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
