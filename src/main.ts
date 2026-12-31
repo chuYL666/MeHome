@@ -1609,12 +1609,26 @@ export class App {
     return main;
   }
 
+  /** 第三方通道的账号代际。登录/退出都会推进它；异步结果回来时对不上，说明这段时间里
+   *  账号已经换过（或者用户已经退出），这份结果属于上一个账号，必须丢掉——
+   *  否则「退出后在途的旧快照回来」会让界面重新显示成已登录（审查报告中等 4 / 中等 6）。 */
+  private thirdPartyEpochs = new Map<string, number>();
+  private thirdPartyEpoch(name: string): number { return this.thirdPartyEpochs.get(name) ?? 0; }
+  private bumpThirdPartyEpoch(name: string): number {
+    const next = this.thirdPartyEpoch(name) + 1;
+    this.thirdPartyEpochs.set(name, next);
+    return next;
+  }
+  private thirdPartyStale(name: string, token: number): boolean { return this.thirdPartyEpoch(name) !== token; }
+
   /** 第三方智能 · 海尔智家：读取快照、登录/退出、刷新与控制。 */
   private async loadHaier(force=false):Promise<void>{
     if(!isTauri()||this.haierLoading||this.disposed)return;
     this.haierLoading=true;
+    const token=this.thirdPartyEpoch('haier');
     try{
       const next=await haierSnapshotApi();
+      if(this.thirdPartyStale('haier',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.haier);
       this.haier=next;
       if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
@@ -1625,15 +1639,15 @@ export class App {
   private async haierLogin(phone:string,password:string):Promise<void>{
     if(this.haierBusy)return;
     if(!phone||!password){this.haierError='请输入海尔账号手机号和密码。';this.render();return;}
-    this.haierBusy=true;this.haierError=undefined;this.render();
-    try{this.haier=await haierLoginApi(phone,password);if(this.haier.error)this.haierError=this.haier.error;}
+    this.haierBusy=true;this.bumpThirdPartyEpoch('haier');const token=this.thirdPartyEpoch('haier');this.haierError=undefined;this.render();
+    try{const next=await haierLoginApi(phone,password);if(this.thirdPartyStale('haier',token))return;this.haier=next;if(next.error)this.haierError=next.error;}
     catch(error){this.haierError=normalizeError(error).message;}
     finally{this.haierBusy=false;this.render();}
   }
   private async haierLogout():Promise<void>{
     if(this.haierBusy)return;
-    this.haierBusy=true;this.haierError=undefined;this.thirdPartyDeviceId=undefined;this.render();
-    try{this.haier=await haierLogoutApi();}
+    this.haierBusy=true;this.bumpThirdPartyEpoch('haier');const token=this.thirdPartyEpoch('haier');this.haierError=undefined;this.thirdPartyDeviceId=undefined;this.render();
+    try{const next=await haierLogoutApi();if(this.thirdPartyStale('haier',token))return;this.haier=next;}
     catch(error){this.haierError=normalizeError(error).message;}
     finally{this.haierBusy=false;this.render();}
   }
@@ -1669,8 +1683,10 @@ export class App {
   private async loadEcovacs(force=false):Promise<void>{
     if(!isTauri()||this.ecovacsLoading||this.disposed)return;
     this.ecovacsLoading=true;
+    const token=this.thirdPartyEpoch('ecovacs');
     try{
       const next=await ecovacsSnapshotApi();
+      if(this.thirdPartyStale('ecovacs',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.ecovacs);
       this.ecovacs=next;
       if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
@@ -1682,9 +1698,10 @@ export class App {
   private async ecovacsLogin(account:string,password:string,country?:string):Promise<void>{
     if(this.ecovacsBusy)return;
     if(!account||!password){this.ecovacsError='请输入科沃斯账号和密码。';this.render();return;}
-    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
+    this.ecovacsBusy=true;this.bumpThirdPartyEpoch('ecovacs');const token=this.thirdPartyEpoch('ecovacs');this.ecovacsError=undefined;this.render();
     try{
       const next=await ecovacsLoginApi(account,password,country);
+      if(this.thirdPartyStale('ecovacs',token))return;
       this.ecovacs=next;if(next.error)this.ecovacsError=next.error;
     }catch(error){
       this.ecovacsError=normalizeError(error).message;
@@ -1694,8 +1711,8 @@ export class App {
   }
   private async ecovacsLogout():Promise<void>{
     if(this.ecovacsBusy)return;
-    this.ecovacsBusy=true;this.ecovacsError=undefined;this.render();
-    try{this.ecovacs=await ecovacsLogoutApi();}
+    this.ecovacsBusy=true;this.bumpThirdPartyEpoch('ecovacs');const token=this.thirdPartyEpoch('ecovacs');this.ecovacsError=undefined;this.render();
+    try{const next=await ecovacsLogoutApi();if(this.thirdPartyStale('ecovacs',token))return;this.ecovacs=next;}
     catch(error){this.ecovacsError=normalizeError(error).message;}
     finally{this.ecovacsBusy=false;this.render();}
   }
@@ -1725,8 +1742,10 @@ export class App {
   private async loadEzviz(force=false):Promise<void>{
     if(!isTauri()||this.ezvizLoading||this.disposed)return;
     this.ezvizLoading=true;
+    const token=this.thirdPartyEpoch('ezviz');
     try{
       const next=await ezvizSnapshotApi();
+      if(this.thirdPartyStale('ezviz',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.ezviz);
       this.ezviz=next;
       if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
@@ -1737,9 +1756,10 @@ export class App {
   private async ezvizLogin(account:string,password:string,code?:string):Promise<void>{
     if(this.ezvizBusy)return;
     if(!account||!password){this.ezvizError='请输入萤石账号和密码。';this.render();return;}
-    this.ezvizBusy=true;this.ezvizError=undefined;this.render();
+    this.ezvizBusy=true;this.bumpThirdPartyEpoch('ezviz');const token=this.thirdPartyEpoch('ezviz');this.ezvizError=undefined;this.render();
     try{
       const next=await ezvizLoginApi(account,password,code);
+      if(this.thirdPartyStale('ezviz',token))return;
       this.ezviz=next;if(next.error)this.ezvizError=next.error;
     }catch(error){
       this.ezvizError=normalizeError(error).message;
@@ -1756,10 +1776,10 @@ export class App {
   }
   private async ezvizLogout():Promise<void>{
     if(this.ezvizBusy)return;
-    this.ezvizBusy=true;this.ezvizError=undefined;
+    this.ezvizBusy=true;this.bumpThirdPartyEpoch('ezviz');const token=this.thirdPartyEpoch('ezviz');this.ezvizError=undefined;
     if(this.thirdPartyProvider==='ezviz'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;}
     this.render();
-    try{this.ezviz=await ezvizLogoutApi();}
+    try{const next=await ezvizLogoutApi();if(this.thirdPartyStale('ezviz',token))return;this.ezviz=next;}
     catch(error){this.ezvizError=normalizeError(error).message;}
     finally{this.ezvizBusy=false;this.render();}
   }
@@ -1783,8 +1803,10 @@ export class App {
   private async loadXiaoyi(force=false):Promise<void>{
     if(!isTauri()||this.xiaoyiLoading||this.disposed)return;
     this.xiaoyiLoading=true;
+    const token=this.thirdPartyEpoch('xiaoyi');
     try{
       const next=await xiaoyiSnapshotApi();
+      if(this.thirdPartyStale('xiaoyi',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.xiaoyi);
       this.xiaoyi=next;
       if(changed){
@@ -1817,9 +1839,10 @@ export class App {
   private async xiaoyiLogin(mobile:string,code:string):Promise<void>{
     if(this.xiaoyiBusy)return;
     if(!mobile||!code){this.xiaoyiError='请输入手机号和短信验证码。';this.render();return;}
-    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.render();
+    this.xiaoyiBusy=true;this.bumpThirdPartyEpoch('xiaoyi');const token=this.thirdPartyEpoch('xiaoyi');this.xiaoyiError=undefined;this.render();
     try{
       const next=await xiaoyiLoginApi(mobile,code);
+      if(this.thirdPartyStale('xiaoyi',token))return;
       this.xiaoyi=next;
       if(next.error)this.xiaoyiError=next.error;
       if(next.loggedIn){this.stopXiaoyiQrPoll();this.xiaoyiError=undefined;}
@@ -1863,10 +1886,10 @@ export class App {
   }
   private async xiaoyiLogout():Promise<void>{
     if(this.xiaoyiBusy)return;
-    this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.stopXiaoyiQrPoll();
+    this.xiaoyiBusy=true;this.bumpThirdPartyEpoch('xiaoyi');const token=this.thirdPartyEpoch('xiaoyi');this.xiaoyiError=undefined;this.stopXiaoyiQrPoll();
     if(this.thirdPartyProvider==='xiaoyi'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;this.xiaoyiMedia=undefined;}
     this.render();
-    try{this.xiaoyi=await xiaoyiLogoutApi();}
+    try{const next=await xiaoyiLogoutApi();if(this.thirdPartyStale('xiaoyi',token))return;this.xiaoyi=next;}
     catch(error){this.xiaoyiError=normalizeError(error).message;}
     finally{this.xiaoyiBusy=false;this.render();}
   }
@@ -1909,8 +1932,10 @@ export class App {
   private async loadHejiaqin(force=false):Promise<void>{
     if(!isTauri()||this.hejiaqinLoading||this.disposed)return;
     this.hejiaqinLoading=true;
+    const token=this.thirdPartyEpoch('hejiaqin');
     try{
       const next=await hejiaqinSnapshotApi();
+      if(this.thirdPartyStale('hejiaqin',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.hejiaqin);
       this.hejiaqin=next;
       if(changed){
@@ -1934,8 +1959,10 @@ export class App {
   private async loadUnicom(force=false):Promise<void>{
     if(!isTauri()||this.unicomLoading||this.disposed)return;
     this.unicomLoading=true;
+    const token=this.thirdPartyEpoch('unicom');
     try{
       const next=await unicomSnapshotApi();
+      if(this.thirdPartyStale('unicom',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.unicom);
       this.unicom=next;
       if(next.error)this.unicomError=next.error;
@@ -1950,9 +1977,10 @@ export class App {
   private async unicomLogin(tokenOnline:string):Promise<void>{
     if(this.unicomBusy)return;
     if(!tokenOnline||tokenOnline.length<16){this.unicomError='请粘贴完整的 token_online。';this.render();return;}
-    this.unicomBusy=true;this.unicomError=undefined;this.render();
+    this.unicomBusy=true;this.bumpThirdPartyEpoch('unicom');const token=this.thirdPartyEpoch('unicom');this.unicomError=undefined;this.render();
     try{
       const next=await unicomLoginApi(tokenOnline);
+      if(this.thirdPartyStale('unicom',token))return;
       this.unicom=next;
       if(next.error)this.unicomError=next.error;
       if(next.loggedIn)this.unicomError=undefined;
@@ -1965,8 +1993,8 @@ export class App {
   }
   private async unicomLogout():Promise<void>{
     if(this.unicomBusy)return;
-    this.unicomBusy=true;this.render();
-    try{this.unicom=await unicomLogoutApi();this.unicomError=undefined;this.patchDashboard();}
+    this.unicomBusy=true;this.bumpThirdPartyEpoch('unicom');const token=this.thirdPartyEpoch('unicom');this.render();
+    try{const next=await unicomLogoutApi();if(this.thirdPartyStale('unicom',token))return;this.unicom=next;this.unicomError=undefined;this.patchDashboard();}
     catch(error){this.unicomError=normalizeError(error).message;}
     finally{this.unicomBusy=false;this.render();}
   }
@@ -1990,9 +2018,10 @@ export class App {
   private async hejiaqinLogin(phone:string,code:string):Promise<void>{
     if(this.hejiaqinBusy)return;
     if(!phone||!code){this.hejiaqinError='请输入手机号和短信验证码。';this.render();return;}
-    this.hejiaqinBusy=true;this.hejiaqinError=undefined;this.render();
+    this.hejiaqinBusy=true;this.bumpThirdPartyEpoch('hejiaqin');const token=this.thirdPartyEpoch('hejiaqin');this.hejiaqinError=undefined;this.render();
     try{
       const next=await hejiaqinLoginApi(phone,code);
+      if(this.thirdPartyStale('hejiaqin',token))return;
       this.hejiaqin=next;
       if(next.error)this.hejiaqinError=next.error;
       if(next.loggedIn)this.hejiaqinError=undefined;
@@ -2006,9 +2035,10 @@ export class App {
   private async hejiaqinPasswordLogin(phone:string,password:string):Promise<void>{
     if(this.hejiaqinBusy)return;
     if(!phone||!password){this.hejiaqinError='请输入手机号和密码。';this.render();return;}
-    this.hejiaqinBusy=true;this.hejiaqinError=undefined;this.render();
+    this.hejiaqinBusy=true;this.bumpThirdPartyEpoch('hejiaqin');const token=this.thirdPartyEpoch('hejiaqin');this.hejiaqinError=undefined;this.render();
     try{
       const next=await hejiaqinPasswordLoginApi(phone,password);
+      if(this.thirdPartyStale('hejiaqin',token))return;
       this.hejiaqin=next;
       if(next.error)this.hejiaqinError=next.error;
       if(next.loggedIn)this.hejiaqinError=undefined;
@@ -2021,10 +2051,10 @@ export class App {
   }
   private async hejiaqinLogout():Promise<void>{
     if(this.hejiaqinBusy)return;
-    this.hejiaqinBusy=true;this.hejiaqinError=undefined;
+    this.hejiaqinBusy=true;this.bumpThirdPartyEpoch('hejiaqin');const token=this.thirdPartyEpoch('hejiaqin');this.hejiaqinError=undefined;
     if(this.thirdPartyProvider==='hejiaqin'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;}
     this.render();
-    try{this.hejiaqin=await hejiaqinLogoutApi();this.patchDashboard();}
+    try{const next=await hejiaqinLogoutApi();if(this.thirdPartyStale('hejiaqin',token))return;this.hejiaqin=next;this.patchDashboard();}
     catch(error){this.hejiaqinError=normalizeError(error).message;}
     finally{this.hejiaqinBusy=false;this.render();}
   }
@@ -2139,8 +2169,10 @@ export class App {
   private async loadMidea(force=false):Promise<void>{
     if(!isTauri()||this.mideaLoading||this.disposed)return;
     this.mideaLoading=true;
+    const token=this.thirdPartyEpoch('midea');
     try{
       const next=await mideaSnapshotApi();
+      if(this.thirdPartyStale('midea',token))return;
       const changed=JSON.stringify(next)!==JSON.stringify(this.midea);
       this.midea=next;
       if(changed&&this.roomId==='@third-party'&&!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();
@@ -2151,17 +2183,17 @@ export class App {
   private async mideaLogin(username:string,password:string):Promise<void>{
     if(this.mideaBusy)return;
     if(!username||!password){this.mideaError='请输入美的美居账号和密码。';this.render();return;}
-    this.mideaBusy=true;this.mideaError=undefined;this.render();
-    try{this.midea=await mideaLoginApi(username,password);if(this.midea.error&&!this.midea.devices.some(d=>d.online))this.mideaError=this.midea.error;}
+    this.mideaBusy=true;this.bumpThirdPartyEpoch('midea');const token=this.thirdPartyEpoch('midea');this.mideaError=undefined;this.render();
+    try{const next=await mideaLoginApi(username,password);if(this.thirdPartyStale('midea',token))return;this.midea=next;if(next.error&&!next.devices.some(d=>d.online))this.mideaError=next.error;}
     catch(error){this.mideaError=normalizeError(error).message;}
     finally{this.mideaBusy=false;this.render();}
   }
   private async mideaLogout():Promise<void>{
     if(this.mideaBusy)return;
-    this.mideaBusy=true;this.mideaError=undefined;
+    this.mideaBusy=true;this.bumpThirdPartyEpoch('midea');const token=this.thirdPartyEpoch('midea');this.mideaError=undefined;
     if(this.thirdPartyProvider==='midea'){this.thirdPartyDeviceId=undefined;this.thirdPartyProvider=undefined;}
     this.render();
-    try{this.midea=await mideaLogoutApi();}
+    try{const next=await mideaLogoutApi();if(this.thirdPartyStale('midea',token))return;this.midea=next;}
     catch(error){this.mideaError=normalizeError(error).message;}
     finally{this.mideaBusy=false;this.render();}
   }
