@@ -35,7 +35,7 @@ if (arg === '--check') {
   if (fs.existsSync(androidPropsFile) && fs.readFileSync(androidPropsFile, 'utf8').trim() !== androidProperties(version).trim()) {
     throw Error(`Android ${androidPropsFile} does not match ${androidFile}. Regenerate it from ${androidFile}.`);
   }
-  if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `v${version}`) throw Error('Release tag must exactly match the project version.');
+  if (process.env.GITHUB_REF_TYPE === 'tag' && ![`v${version}`, `android-v${version}`].includes(process.env.GITHUB_REF_NAME)) throw Error('Release tag must exactly match the project version.');
   console.log(`Version ${version}: all manifests and lockfiles match.`);
 } else {
   if (!arg || !semver.test(arg)) throw Error('Usage: npm run version:set -- 0.1.1 (or 0.2.0-beta.1)');
