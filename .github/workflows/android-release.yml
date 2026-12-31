@@ -20,6 +20,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   package:
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     if: github.event_name == 'push' || inputs.skip_build == false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -38,10 +41,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: 安装 Android SDK 与 NDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - name: 安装 NDK 与 build-tools
-        run: sdkmanager --install "ndk;27.2.12479018" "build-tools;34.0.0" >/dev/null
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)")"
+          export PATH="$bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "ndk;27.2.12479018" "build-tools;34.0.0" >/dev/null
       - name: 工具链与仓库登记一致
         run: node scripts/check-toolchain.mjs
       - name: 依赖
@@ -89,6 +95,9 @@ jobs:
 
   verify:
     needs: package
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -98,9 +107,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - name: 安装 build-tools
-        run: sdkmanager --install "build-tools;34.0.0" >/dev/null
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)")"
+          export PATH="$bin:$PATH"
+          sdkmanager --install "build-tools;34.0.0" >/dev/null
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: android-apk
@@ -120,6 +132,9 @@ jobs:
 
   publish:
     needs: verify
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

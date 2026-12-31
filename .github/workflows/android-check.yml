@@ -15,6 +15,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -28,10 +31,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: 安装 Android SDK 与 NDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      # runner 自带 Android SDK（/usr/local/lib/android/sdk）。以前用 setup-android action，
+      # 它会先 sdkmanager --install "tools"，在新版 cmdline-tools 上必然 "Failed to find package 'tools'"，
+      # 这个 job 从建立起就没绿过。现在直接用 runner 自带的 cmdline-tools，不再依赖那个 action。
       - name: 安装 NDK 与 build-tools
-        run: sdkmanager --install "ndk;27.2.12479018" "build-tools;34.0.0" >/dev/null
+        run: |
+          set -euo pipefail
+          bin="$(dirname "$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)")"
+          export PATH="$bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "ndk;27.2.12479018" "build-tools;34.0.0" >/dev/null
       - name: 依赖
         run: npm ci
       - name: 工具链版本与 wrapper 哈希固定
