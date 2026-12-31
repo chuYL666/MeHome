@@ -348,21 +348,31 @@ async fn discover_onvif() -> Result<Vec<DiscoveredCamera>, String> {
 fn extract_xml_tag(text: &str, tag: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let tag_lower = tag.to_ascii_lowercase();
-    let open_plain = format!("<{tag_lower}>");
-    let open_prefixed = format!(":<{tag_lower}>");
-    let mut start = None;
-    if let Some(index) = lower.find(&open_plain) {
-        start = Some((index + open_plain.len(), open_plain.len()));
-    } else if let Some(index) = lower.find(&open_prefixed) {
-        let open_len = lower[index..].find('>').map(|offset| offset + 1).unwrap_or(0);
-        if open_len > 0 {
-            start = Some((index + open_len, open_len));
+    // 开标签可能是 <XAddrs>，也可能是带命名空间前缀的 <d:XAddrs>；
+    // 两种写法的标签名都以 "{tag}>" 结尾，前面分别是 '<' 或 ':'。
+    let needle = format!("{tag_lower}>");
+    let mut search_from = 0;
+    let content_start = loop {
+        let index = lower[search_from..].find(&needle)? + search_from;
+        if index > 0 && matches!(lower.as_bytes()[index - 1], b'<' | b':') {
+            break index + needle.len();
         }
-    }
-    let (content_start, _) = start?;
+        search_from = index + needle.len();
+    };
+    // 闭标签同理：</XAddrs> 或 </d:XAddrs>，都以 ":{tag}>" 或 "</{tag}>" 收尾。
     let rest = &lower[content_start..];
-    let close_offset = rest.find(&format!("</{}", tag_lower))?;
-    let value = text[content_start..content_start + close_offset].trim();
+    let close_offset = [format!("</{tag_lower}>"), format!(":{tag_lower}>")]
+        .iter()
+        .filter_map(|close| rest.find(close.as_str()))
+        .min()?;
+    // 带前缀时 close_offset 指向冒号，内容到 "</" 为止，需把 "</" 前的
+    // 前缀部分排除：从 close_offset 向前找到 "</" 的位置。
+    let content_end = if rest[close_offset..].starts_with(':') {
+        rest[..close_offset].rfind("</")?
+    } else {
+        close_offset
+    };
+    let value = text[content_start..content_start + content_end].trim();
     if value.is_empty() { None } else { Some(value.to_string()) }
 }
 

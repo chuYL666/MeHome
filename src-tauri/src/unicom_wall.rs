@@ -227,10 +227,8 @@ fn feed(
 fn find_start_code(data: &[u8]) -> Option<usize> {
     let mut index = 0;
     while index + 3 <= data.len() {
-        if data[index..].starts_with(&[0, 0, 1]) {
-            if index + 4 <= data.len() && data[index + 3] == 1 {
-                return Some(index);
-            }
+        // 4 字节起始码 00 00 00 01 必须从第一个 0 算起，否则偏移多 1。
+        if data[index..].starts_with(&[0, 0, 0, 1]) || data[index..].starts_with(&[0, 0, 1]) {
             return Some(index);
         }
         index += 1;
@@ -301,7 +299,8 @@ impl AnnexBParser {
             self.needs_params = false;
         }
         data.extend_from_slice(&current);
-        if data.len() < 8 {
+        // 起始码 4 字节 + NAL 头至少 2 字节；更短的不是完整访问单元。
+        if data.len() < 6 {
             return None;
         }
         Some(AccessUnit { data, keyframe })

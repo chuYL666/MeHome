@@ -124,7 +124,10 @@ pub fn decrypt_param(encrypted: &str) -> String {
         Err(_) => return String::new(),
     };
     let unescaped = js_unescape(&String::from_utf8_lossy(&decoded));
-    swap_halves(&unescaped, half_len(&unescaped))
+    // 加密时在 ceil(len/2) 处切分，解密的逆切分点是 len - ceil(len/2)；
+    // 奇数长度时两者差 1，用同一个切分点会整体错位一个字符。
+    let total = unescaped.encode_utf16().count();
+    swap_halves(&unescaped, total - half_len(&unescaped))
 }
 
 // ==================== 签名 ====================
