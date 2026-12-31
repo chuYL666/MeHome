@@ -50,3 +50,6 @@ src-tauri/tauri.desktop.conf.json
 
 # Kotlin 构建缓存
 src-tauri/gen/android/.kotlin/
+
+# tauri-build 生成的 schema，不入库（审查报告 M23）
+src-tauri/gen/schemas/

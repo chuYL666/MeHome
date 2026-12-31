@@ -47,3 +47,28 @@ publish job 绑在 `environment: android-release` 上。第一次运行会自动
 
 GitHub 的 release 建完后，按项目惯例同步码云：同一份 APK 传码云发行版附件，
 `android-latest.json` 推回仓库，两端下载回来的 sha256 必须一致。
+
+## 轮换 keystore 口令（只换口令，不换证书）
+
+旧口令曾硬编码进源码并公开，必须轮换。**只换口令、别名和证书不变**，老版本可正常
+覆盖安装，`verify-apk.mjs` 钉住的证书指纹也不变；切勿换签名证书，否则已安装用户
+无法覆盖升级。文档里只写命令，绝不写口令本身。
+
+1. 轮换前把旧 `mijia.jks` 与旧口令离线备份。
+2. `keytool -storepasswd -keystore mijia.jks` 换 store 口令；
+   `keytool -keypasswd -keystore mijia.jks -alias <别名>` 换 key 口令。两者建议设为不同值。
+3. jks 文件字节已变，同步更新四处：本地 `keystore.properties`、本地环境变量、
+   GitHub secrets 的两个口令，以及 `ANDROID_KEYSTORE_BASE64`（用新 jks 重新编码，最容易漏）。
+4. 先本地出一个包验证：`apksigner verify --print-certs` 指纹与钉住值一致、能覆盖安装旧版；
+   再更新 CI secrets 并跑一次 `android-release` 确认。全部确认后才销毁旧备份。
+
+## 更新清单签名（M2）
+
+清单 Ed25519 签名骨架已就绪，启用步骤：
+
+1. 在发版机跑 `node scripts/manifest-keygen.mjs <仓库外路径>` 生成独立密钥对
+   （不要复用桌面 updater 私钥，避免安卓管线被攻破连带伪造桌面更新）。
+2. 公钥 base64 填入 `src-tauri/src/mobile.rs` 的 `MANIFEST_PUBKEY_B64` 并随下一版发布；
+   私钥内容存入 GitHub secret `ANDROID_MANIFEST_SIGNING_KEY`，离线备份。
+3. 此后 `verify-apk.mjs` 在有该环境变量时给清单签名；旧客户端忽略 `signature` 字段，
+   新客户端对签名缺失/无效的清单源一律跳过。

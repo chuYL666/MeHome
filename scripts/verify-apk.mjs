@@ -6,7 +6,7 @@
 // 清单里的 size 必须是真实字节数、sha256 必须与文件一致，否则客户端更新会一直失败。
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash, createPrivateKey, sign} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import process from 'node:process';
 
@@ -66,16 +66,39 @@ const file = path.basename(apk);
 const previous = fs.existsSync(path.join(root, 'android-latest.json'))
   ? JSON.parse(fs.readFileSync(path.join(root, 'android-latest.json'), 'utf8'))
   : {};
+// 清单全部 URL 字段按本版模板重新生成：以前 spread 旧清单只覆盖少数几个字段，
+// mirrorUrl/githubUrl/giteeUrl/assetName 永远停在上一版，下一版清单会是新版本号
+// 配旧下载地址，客户端下到旧 APK 后 sha 校验失败、更新永远装不上（审查报告 M25）。
+// mirrorPagesUrl 不再写：缺失时客户端回退到 Pages 真镜像，填 GitHub 直链反而废掉回退层。
+// notes 沿用旧清单（发版时人工改），signature 必须删旧重签，不能带着上一版签名出包。
+const tag = `android-v${controlled.versionName}`;
+const githubUrl = `https://github.com/chuYL666/MiHome-win/releases/download/${tag}/${file}`;
+const {signature: _staleSignature, mirrorPagesUrl: _stalePages, ...previousRest} = previous;
 const manifest = {
-  ...previous,
+  ...previousRest,
   version: controlled.versionName,
   versionCode: controlled.versionCode,
   size: bytes.length,
   sha256,
   file,
-  url: previous.url && previous.url.endsWith(`/${file}`)
-    ? previous.url
-    : `https://github.com/chuYL666/MiHome-win/releases/download/android-v${controlled.versionName}/${file}`,
+  assetName: file,
+  url: githubUrl,
+  githubUrl,
+  mirrorUrl: githubUrl,
+  giteeUrl: `https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/${tag}/${file}`,
 };
+delete manifest.mirrorPagesUrl;
+for (const key of ['url', 'githubUrl', 'mirrorUrl', 'giteeUrl']) {
+  if (!manifest[key].includes(controlled.versionName)) throw Error(`清单 ${key} 不含当前版本号：${manifest[key]}`);
+}
+// 更新清单 Ed25519 签名（审查报告 M2）：私钥只从环境变量读，绝不入库。
+// 未配置时警告但照常出清单（准备期）；公钥填入客户端后改为 CI 必备、缺失即失败。
+const signingKey = process.env.ANDROID_MANIFEST_SIGNING_KEY;
+if (signingKey) {
+  const payload = ['mehome-android-manifest-v1', manifest.version, manifest.versionCode, manifest.assetName, sha256.toLowerCase(), manifest.size].join('\n');
+  manifest.signature = sign(null, Buffer.from(payload), createPrivateKey(signingKey)).toString('base64');
+} else {
+  console.warn('未设置 ANDROID_MANIFEST_SIGNING_KEY，清单未签名（M2 准备期允许，公钥启用后必须配置）。');
+}
 fs.writeFileSync(path.join(root, 'android-latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`APK 校验通过：${name}(${code})，${bytes.length} 字节，sha256 ${sha256.slice(0, 12)}…；已写 android-latest.json。`);

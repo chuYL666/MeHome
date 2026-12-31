@@ -7,6 +7,13 @@
 *.icns binary
 *.ttf binary
 *.crate binary
+*.apk binary
+*.aab binary
+*.jks binary
+*.keystore binary
+*.so binary
+*.dll binary
+*.exe binary
 # Preserve upstream license bytes, including their original whitespace.
 licenses/** -text -whitespace
 website/public/licenses/*.txt -text -whitespace

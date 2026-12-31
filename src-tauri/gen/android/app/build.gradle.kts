@@ -27,6 +27,11 @@ fun signingValue(key: String, env: String): String =
         ?: signingProps.getProperty(key)?.takeIf { it.isNotBlank() }
         ?: throw GradleException("缺少签名配置 $key：请设置环境变量 $env，或在 src-tauri/gen/android/keystore.properties 提供（该文件不入库）")
 
+// 传递依赖锁定（审查报告 M19）：锁文件入库，解析结果漂移即构建失败。
+dependencyLocking {
+    lockAllConfigurations()
+}
+
 android {
     compileSdk = 37
     namespace = "io.mijiadesktop.monitor"
@@ -64,17 +69,13 @@ android {
             optimization {
                enable = true
             }
-            proguardFiles(
-                *fileTree(".") {
-                  include("**/*.pro")
-                  exclude("build/**")
-                }.files.toTypedArray()
-            )
+            // 显式清单，不再 fileTree 全量收集，避免误纳无关 .pro（审查报告 L6）。
+            proguardFiles("proguard-rules.pro")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         buildConfig = true
@@ -83,7 +84,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget = JvmTarget.JVM_1_8
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
@@ -99,13 +100,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     // Android 11 自带 WebView 92 不支持 HEVC/H.265 的 MSE；HEVC 流改由
     // 原生 ExoPlayer + MediaCodec 渲染，WebView 只负责九宫格和控件。
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-datasource:1.4.1")
-    implementation("androidx.media3:media3-extractor:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.4")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+    // Media3 直接解析不可信媒体流，必须跟上游安全修复（审查报告 M18）：
+    // 四件套统一版本变量，防再次漂移。升级后需真机回归 HEVC MPEG-TS 首帧与多宫格。
+    val media3Version = "1.11.2"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-datasource:$media3Version")
+    implementation("androidx.media3:media3-extractor:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    // 无 src/test、src/androidTest，原 junit/espresso 为死重，已删除（M18）。
 }
 
 apply(from = file("tauri.build.gradle.kts"))

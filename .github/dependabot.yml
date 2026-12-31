@@ -30,3 +30,12 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      website-npm-minor-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']

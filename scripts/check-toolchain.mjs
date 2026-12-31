@@ -15,6 +15,8 @@ const wrapperDir = path.join(root, 'src-tauri', 'gen', 'android', 'gradle', 'wra
 const properties = fs.readFileSync(path.join(wrapperDir, 'gradle-wrapper.properties'), 'utf8');
 const distribution = /distributionUrl=.*gradle-([\d.]+)-(?:bin|all)\.zip/.exec(properties)?.[1];
 if (distribution !== pinned.gradle) failures.push(`Gradle 是 ${distribution}，登记的固定版本是 ${pinned.gradle}。`);
+const distributionSha = /distributionSha256Sum=([0-9a-f]{64})/.exec(properties)?.[1];
+if (distributionSha !== pinned.gradleDistributionSha256) failures.push(`gradle-wrapper.properties 的 distributionSha256Sum 是 ${distributionSha}，与登记的 ${pinned.gradleDistributionSha256} 不符。`);
 const jar = fs.readFileSync(path.join(wrapperDir, 'gradle-wrapper.jar'));
 const jarSha = createHash('sha256').update(jar).digest('hex');
 if (jarSha !== pinned.gradleWrapperSha256) failures.push(`gradle-wrapper.jar 的 sha256 是 ${jarSha}，与登记的 ${pinned.gradleWrapperSha256} 不符。`);

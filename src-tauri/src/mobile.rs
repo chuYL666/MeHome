@@ -808,6 +808,38 @@ fn trusted_update_url(url: &str) -> bool {
 /// 版本清单：一个几百字节的 JSON，走码云裸文件 / raw CDN，比 GitHub Release 接口快得多，
 /// 也不会被 api.github.com 每小时 60 次的匿名限额卡住。清单拉不到才退回 Release 接口。
 /// 码云放在第一位：国内直连快，GitHub raw 经常要等十几秒甚至超时。
+/// 更新清单 Ed25519 公钥（raw 32 字节的 base64）。为空表示准备期：跳过验签，
+/// 行为与加签名之前一致。填入公钥后签名缺失/无效的清单源一律视为不可用。
+/// 私钥由发版侧用 scripts/manifest-keygen.mjs 生成，只进 CI secret，绝不入库（审查报告 M2）。
+const MANIFEST_PUBKEY_B64: &str = "";
+
+/// 验清单签名。签名对象是规范化字段串（不含 URL：域名白名单 + sha256 已绑死包内容，
+/// 版本号防回滚），与 scripts/verify-apk.mjs 的签名侧保持逐字一致。
+fn verify_manifest_signature(value: &serde_json::Value) -> bool {
+    if MANIFEST_PUBKEY_B64.is_empty() {
+        return true;
+    }
+    use base64::Engine as _;
+    let decode = |text: &str| base64::engine::general_purpose::STANDARD.decode(text).ok();
+    let (Some(key), Some(signature)) = (
+        decode(MANIFEST_PUBKEY_B64),
+        value["signature"].as_str().and_then(decode),
+    ) else {
+        return false;
+    };
+    let payload = format!(
+        "mehome-android-manifest-v1\n{}\n{}\n{}\n{}\n{}",
+        value["version"].as_str().unwrap_or(""),
+        value["versionCode"].as_u64().unwrap_or(0),
+        value["assetName"].as_str().unwrap_or(""),
+        value["sha256"].as_str().unwrap_or("").to_ascii_lowercase(),
+        value["size"].as_u64().unwrap_or(0),
+    );
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(payload.as_bytes(), &signature)
+        .is_ok()
+}
+
 const MANIFEST_URLS: [&str; 2] = [
     "https://gitee.com/CHUYONGLIN/mihome-wins/raw/master/android-latest.json",
     "https://raw.githubusercontent.com/chuYL666/MiHome-win/android-v1.3.42/android-latest.json",
@@ -839,6 +871,14 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
         let Some(version) = parse_version(version_text) else {
             continue;
         };
+        // 验签不过的源不置 seen：伪造的旧清单不能压制更新提示（审查报告 M2）。
+        if !verify_manifest_signature(&value) {
+            continue;
+        }
+        // sha256 必填：缺失就跳过这个源，不再下载后跳过校验。
+        if value["sha256"].as_str().is_none_or(|sha| sha.trim().is_empty()) {
+            continue;
+        }
         seen = true;
         if version <= current_version {
             // 这个源比当前版本旧（镜像同步滞后），继续看下一个源，避免漏掉新版本。

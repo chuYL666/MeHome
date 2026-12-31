@@ -47,17 +47,18 @@ open class RustPlugin : Plugin<Project> {
         }
 
         afterEvaluate {
+            val appMinSdk = extensions.getByType(ApplicationExtension::class.java).defaultConfig.minSdk ?: 30
             for (profile in listOf("debug", "release")) {
                 val profileCapitalized = profile.replaceFirstChar { it.uppercase() }
-                val buildTask = tasks.maybeCreate(
+                val buildTask = tasks.register(
                     "rustBuildUniversal$profileCapitalized",
                     DefaultTask::class.java
-                ).apply {
+                ) {
                     group = TASK_GROUP
                     description = "Build dynamic library in $profile mode for all targets"
                 }
 
-                tasks["mergeUniversal${profileCapitalized}JniLibFolders"].dependsOn(buildTask)
+                tasks.named("mergeUniversal${profileCapitalized}JniLibFolders") { dependsOn(buildTask) }
 
                 for (targetPair in targetsList.withIndex()) {
                     val targetName = targetPair.value
@@ -73,12 +74,13 @@ open class RustPlugin : Plugin<Project> {
                         projectDir = project.projectDir.path
                         target = targetName
                         release = profile == "release"
+                        minSdk = appMinSdk
                     }
 
-                    buildTask.dependsOn(targetBuildTask)
-                    tasks["merge$targetArchCapitalized${profileCapitalized}JniLibFolders"].dependsOn(
-                        targetBuildTask
-                    )
+                    buildTask.configure { dependsOn(targetBuildTask) }
+                    tasks.named("merge$targetArchCapitalized${profileCapitalized}JniLibFolders") {
+                        dependsOn(targetBuildTask)
+                    }
                 }
             }
         }

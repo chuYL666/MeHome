@@ -30,6 +30,10 @@ const listed = args => hasGit
 const deleted = new Set(listed(['--deleted']));
 const names = [...new Set([...listed(['--cached']), ...listed(['--others', '--exclude-standard'])])].filter(name=>!deleted.has(name));
 const fail = (name, reason) => errors.push(`${name}: ${reason}`);
+// 旧版前端备份目录不许入库（审查报告 M21）：git 历史本身就是备份，双份只会漂移。
+for (const name of names) {
+  if (/(?:^|\/)[^/]*-backup-[^/]*\//.test(name)) fail(name, '备份目录不许入库，历史版本用 git 历史找回');
+}
 const websiteSnapshot = path.join(root, 'website', 'demo', 'desktop');
 const resolveReference = (name, reference) => {
   const clean = reference.split(/[?#]/)[0];

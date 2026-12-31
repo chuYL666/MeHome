@@ -1,7 +1,12 @@
 import java.io.File
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
@@ -9,6 +14,7 @@ import org.gradle.process.ExecOperations
 /**
  * 直接调用 cargo 构建 Android 动态库，避免 Tauri CLI 在 Windows 上创建符号链接失败的问题。
  */
+@CacheableTask
 abstract class BuildTask : DefaultTask() {
     @get:Inject
     abstract val execOperations: ExecOperations
@@ -21,6 +27,30 @@ abstract class BuildTask : DefaultTask() {
     var target: String? = null
     @Input
     var release: Boolean? = null
+    /** 与 app 的 minSdk 同步传入，clang API level 不再写死（审查报告 M22）。 */
+    @Input
+    var minSdk: Int = 30
+
+    // 声明输入/输出后 Gradle 才能判 up-to-date 与缓存，不再每次全量跑 cargo（M22）。
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val rustInputs: List<File>
+        get() {
+            val root = File(projectDir, rootDirRel).canonicalFile
+            return listOf(
+                File(root, "Cargo.toml"),
+                File(root, "Cargo.lock"),
+                File(root, "build.rs"),
+                File(root, "src"),
+            ).filter { it.exists() }
+        }
+
+    @get:OutputFile
+    val outputSo: File
+        get() {
+            val abi = abis[target] ?: throw GradleException("unknown abi for $target")
+            return File(projectDir, "src/main/jniLibs/$abi/libmijia_desktop.so")
+        }
 
     private val triples = mapOf(
         "aarch64" to "aarch64-linux-android",
@@ -35,10 +65,10 @@ abstract class BuildTask : DefaultTask() {
         "x86_64" to "x86_64"
     )
     private val clangAbis = mapOf(
-        "aarch64" to "aarch64-linux-android30-clang.cmd",
-        "armv7" to "armv7a-linux-androideabi30-clang.cmd",
-        "i686" to "i686-linux-android30-clang.cmd",
-        "x86_64" to "x86_64-linux-android30-clang.cmd"
+        "aarch64" to "aarch64-linux-android%d-clang.cmd",
+        "armv7" to "armv7a-linux-androideabi%d-clang.cmd",
+        "i686" to "i686-linux-android%d-clang.cmd",
+        "x86_64" to "x86_64-linux-android%d-clang.cmd"
     )
 
     @TaskAction
@@ -63,13 +93,13 @@ abstract class BuildTask : DefaultTask() {
         val built = File(targetOutDir, "$profile/libmijia_desktop.so")
 
         val args = mutableListOf(
-            "build", "--lib",
+            "build", "--locked", "--lib",
             "--target", triple,
             "--no-default-features", "--features", "mobile"
         )
         if (release) args.add("--release")
 
-        val clangName = clangAbis[target]!!.let { if (isWindows) it else it.removeSuffix(".cmd") }
+        val clangName = clangAbis[target]!!.format(minSdk).let { if (isWindows) it else it.removeSuffix(".cmd") }
         val arName = if (isWindows) "llvm-ar.exe" else "llvm-ar"
         val pathPrefix = listOf(File(cargoHome, "bin").absolutePath, ndkBin.absolutePath)
         val pathSeparator = if (isWindows) ";" else ":"
