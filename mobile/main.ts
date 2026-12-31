@@ -807,12 +807,16 @@ class Tile {
       this.nativeVisible = false;
       return;
     }
+    // 尺寸一律取布局尺寸（offsetWidth/offsetHeight），不取 rect：万一 video 上还留着 transform，
+    // rect 会是缩放后的值，原生层就会把裁切框撑到控制区上。
+    const layoutWidth = this.video.offsetWidth || rect.width;
+    const layoutHeight = this.video.offsetHeight || rect.height;
     void invoke('mobile_native_bounds', {
       id: this.nativeId,
       left: rect.left,
       top: rect.top,
-      width: rect.width,
-      height: rect.height,
+      width: layoutWidth,
+      height: layoutHeight,
       visible: Boolean(visible),
       // 原生 SurfaceView 吃不到 CSS transform，双指缩放要把倍数和平移一起交给它。
       scale: this.root.classList.contains('expanded') || this.root.classList.contains('theater')
@@ -1222,6 +1226,9 @@ class Tile {
       // 先把位置记下来再清 activeClip，下次进回放才能回到这一段。
       this.savePbMemory();
       this.playbackMode = false;
+      // 退出回放就把倍速归位：下次进来从 1× 正常速度开始，避免按钮显示 4× 而实际按 1× 播。
+      // 切片段属于同一次回放，不走这里，所以选好的倍速在换段时会一直续着。
+      this.playbackSpeed = 1;
       if (this.downloading) await this.stopDownload();
       this.activeClip = undefined;
       this.downloadSaved = '';
@@ -1285,7 +1292,6 @@ class Tile {
     if (nativeHevc) this.hideNative();
     box.replaceChildren();
     this.clipList = clips.slice().sort((a, b) => a.start - b.start);
-    this.playbackSpeed = 1;
     const two = (value) => String(value).padStart(2, '0');
     const dayOf = (start) => {
       const d = new Date(start * 1000);
@@ -2339,6 +2345,18 @@ class Tile {
         }
       }
       this.pbNote('回放命令已下发');
+      // 换片段等于重新开一路回放码流，后端速度默认回到 1×；用户上一段选的倍速要续到新会话上，
+      // 否则每切一段都得重新点一次倍速（1.3.66 的实测反馈）。稍微等一下，别和起播命令抢确认。
+      const keepSpeed = this.playbackSpeed || 1;
+      if (keepSpeed !== 1 && this.playbackSpeedHook) {
+        const target = clip;
+        window.setTimeout(() => {
+          if (this.destroyed || !this.playbackMode || this.activeClip !== target) return;
+          void this.playbackSpeedHook
+            ?.(keepSpeed)
+            .catch((error) => this.pbNote(`续用 ${keepSpeed}× 失败：${error?.message || error}`));
+        }, 450);
+      }
       // 画面出第一帧后抓一张当这段的封面，回放网格下次就能显示缩略图。
       void this.captureClipThumbnail(clip);
       this.setRecLabel('直播', '点一下回到实时画面');
@@ -2488,13 +2506,17 @@ class Tile {
     const video = this.video;
     if (!video) return;
     const scale = this.zoom || 1;
-    if (scale <= 1.001 && !this.zoomX && !this.zoomY) {
+    // 硬解 HEVC 的画面挂在原生层上，CSS transform 压不到它，缩放参数改由 updateNativeBounds 交给原生。
+    // 这里必须清掉 video 自己的 transform：它一旦被放大，getBoundingClientRect() 返回的就是放大后的
+    // 尺寸，原生裁切框会跟着撑大，画面就溢出到工具行和下面的卡片上（1.3.66 的实测 bug）。
+    const nativePaint = nativeHevc && this.nativeVisible;
+    if (nativePaint || (scale <= 1.001 && !this.zoomX && !this.zoomY)) {
       video.style.transform = '';
     } else {
       video.style.transformOrigin = 'center center';
       video.style.transform = `translate(${this.zoomX}px, ${this.zoomY}px) scale(${scale})`;
     }
-    if (nativeHevc && this.nativeVisible) this.updateNativeBounds(true);
+    if (nativePaint) this.updateNativeBounds(true);
   }
 
   /// 平移不要拖出画面边界，否则放大后一拖就跑成黑屏。
