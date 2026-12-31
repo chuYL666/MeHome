@@ -39,6 +39,18 @@ if (code !== Number(controlled.versionCode) || name !== controlled.versionName) 
   throw Error(`APK 是 ${name}(${code})，android-version.json 是 ${controlled.versionName}(${controlled.versionCode})。先跑 npm run version:set。`);
 }
 
+// 2. 前端版本必须和 versionName 一致。1.3.59 就是只换了版本号、没重新构建前端，
+//    包里的 __APP_VERSION__ 还是上一版，于是「已经装到最新却一直提示有新版」。
+const bundles = run('unzip', ['-Z1', apk])
+  .split('\n')
+  .map((line) => line.trim())
+  .filter((line) => /^assets\/assets\/index-.*\.js$/.test(line));
+if (!bundles.length) throw Error('APK 里没有前端产物（assets/assets/index-*.js），前端没被嵌进包。');
+const tag = `mehome-app-version:${controlled.versionName}`;
+if (!bundles.some((bundle) => run('unzip', ['-p', apk, bundle]).includes(tag))) {
+  throw Error(`APK 里的前端版本不是 ${controlled.versionName}：构建时前端没有按 android-version.json 重新打包。请用 bash scripts/build-android.sh 出包，不要只跑一次 gradle。`);
+}
+
 // 2. 签名：证书指纹必须与发布证书一致，验签本身必须通过。
 const certs = run(tool('apksigner'), ['verify', '--print-certs', apk]);
 const signer = /Signer #1 certificate SHA-256 digest: ([0-9a-f]+)/i.exec(certs)?.[1]?.toUpperCase();

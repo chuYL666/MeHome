@@ -13,6 +13,9 @@ export default defineConfig({
   base: './',
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
+    // 出包自检用：verify-apk 会在 APK 的前端产物里找这个标记，
+    // 前端版本与 versionName 不一致就直接拦下来（1.3.59 就是这样漏出去的）。
+    __APP_VERSION_TAG__: JSON.stringify(`mehome-app-version:${appVersion}`),
   },
   build: {
     outDir: '../dist-mobile',

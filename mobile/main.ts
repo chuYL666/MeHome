@@ -14,6 +14,7 @@ import { haierHeaters, renderHeaterCard } from '../src/haier-heater';
 import { accountLabel, formatKwh, formatMoney, gridSummary, pickAccount, providerName } from '../src/grid';
 
 declare const __APP_VERSION__: string;
+declare const __APP_VERSION_TAG__: string;
 
 // 模块跑起来就把启动兜底收起来（保留节点，界面异常时还能再显示）。
 window.__miHomeBooted = true;
@@ -24,6 +25,8 @@ const POLL_INTERVAL = 120;
 /// 档位可以选到 36 格排布，但实际接入的设备不超过 25 路。
 const MAX_PAGE = 25;
 const APP_VERSION = __APP_VERSION__;
+// 前端版本标记：verify-apk 会按它核对 APK 里的前端版本，别删这次赋值。
+document.documentElement.dataset.appVersion = __APP_VERSION_TAG__;
 // HEVC 走哪条路由 WebView 自己的 MSE 能力决定，不能写死：
 // 新版 WebView（如 157）自带 HEVC 硬解，用它自己的 MSE 就能出图（0.4.4 走的就是这条路）；
 // Android 11 的 WebView 92 不支持 HEVC MSE，才切到原生 ExoPlayer 层。
