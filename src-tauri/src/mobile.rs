@@ -865,8 +865,8 @@ fn verify_manifest_signature(value: &serde_json::Value) -> bool {
 }
 
 const MANIFEST_URLS: [&str; 2] = [
-    "https://gitee.com/CHUYONGLIN/mihome-wins/raw/master/android-latest.json",
-    "https://raw.githubusercontent.com/chuYL666/MiHome-win/android-v1.3.42/android-latest.json",
+    "https://gitee.com/CHUYONGLIN/MeHome/raw/master/android-latest.json",
+    "https://raw.githubusercontent.com/chuYL666/MeHome/android-v1.3.42/android-latest.json",
 ];
 
 /// 读清单判断有没有新版本。返回 None 表示所有清单源都不可用，交给 Release 接口兜底。
@@ -1009,7 +1009,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
         return Ok(info);
     }
     let response = client
-        .get("https://api.github.com/repos/chuYL666/MiHome-win/releases?per_page=30")
+        .get("https://api.github.com/repos/chuYL666/MeHome/releases?per_page=30")
         .header("Accept", "application/vnd.github+json")
         .send()
         .await

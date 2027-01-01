@@ -97,7 +97,7 @@ const previous = fs.existsSync(path.join(root, 'android-latest.json'))
 // mirrorPagesUrl 不再写：缺失时客户端回退到 Pages 真镜像，填 GitHub 直链反而废掉回退层。
 // notes 沿用旧清单（发版时人工改），signature 必须删旧重签，不能带着上一版签名出包。
 const tag = `android-v${controlled.versionName}`;
-const githubUrl = `https://github.com/chuYL666/MiHome-win/releases/download/${tag}/${file}`;
+const githubUrl = `https://github.com/chuYL666/MeHome/releases/download/${tag}/${file}`;
 const {signature: _staleSignature, mirrorPagesUrl: _stalePages, ...previousRest} = previous;
 const manifest = {
   ...previousRest,
@@ -110,7 +110,7 @@ const manifest = {
   url: githubUrl,
   githubUrl,
   mirrorUrl: githubUrl,
-  giteeUrl: `https://gitee.com/CHUYONGLIN/mihome-wins/releases/download/${tag}/${file}`,
+  giteeUrl: `https://gitee.com/CHUYONGLIN/MeHome/releases/download/${tag}/${file}`,
 };
 delete manifest.mirrorPagesUrl;
 for (const key of ['url', 'githubUrl', 'mirrorUrl', 'giteeUrl']) {
