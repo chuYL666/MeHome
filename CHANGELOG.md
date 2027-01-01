@@ -8,7 +8,9 @@
 - 构建与质量：vite 升到 8；加 v8 覆盖率基线与 `npm run test:coverage`。
 - 发版链路：发布完成后把发行版上的资产逐个下回来核对字节数与 SHA-256，并确认两份更新清单都指向本版 tag；`npm run version:check` 覆盖产物清单与安卓清单；依赖许可清单支持 `--check`，CI 里只比对不落盘。
 
-## 未发布
+## 1.8.21
+
+安全更新。修复一些 bug。
 
 品牌统一：仓库地址、更新源、安装包命名、网站与文档里的旧名 `MiHome-win` 全部改为 `MeHome`。
 
@@ -16,10 +18,10 @@
 - 发版只产出一套 `MeHome-v版本-…` 命名的安装包和一份 `latest-mehome.json` 清单，不再为 1.8.3 及更早的客户端维护旧命名的安装包与 `latest.json`；这些客户端仍可从 1.8.20 的发行版升到 1.8.20，之后走新链路。
 - 有意保留的两处旧名：`platform_paths.rs` 里「MiHome-win」旧数据目录的接管分支，以及 NSIS 卸载脚本里旧快捷方式的清理项——它们用来接管和清理旧版本留下的东西，改了会让老用户丢配置或留残骸。
 
-按 2026-12-30 代码审查报告里「值得借鉴的上游做法」补齐发版与合规链路（本轮不发包，随下个版本一起出）。
+按 2026-12-30 代码审查报告里「值得借鉴的上游做法」补齐发版与合规链路。
 
 - 版本一致性覆盖到产物清单：`npm run version:check` 现在还会核对 `release-assets/latest-mehome.json` 的版本号（只在本次确实出过包时检查，靠 `SHA256.json` 的版本落款判定），以及安卓分支特有的 `android-latest.json` 与 `android-version.json` 的 versionName/versionCode。以前清单和包对不上只能等用户点更新失败才发现。
-- 发版三段式补上最后一段：新增 `scripts/verify-published-release.mjs`，发布完成后把发行版上的 8 个资产逐个下回来，核对字节数与 SHA-256 是否与 `SHA256.json` 一致，并确认更新清单指向本版 tag、每个平台都有签名、URL 都落在已校验的资产里。已对 v1.8.18 的真实线上资产跑通（8 个资产全部一致）。
+- 发版三段式补上最后一段：新增 `scripts/verify-published-release.mjs`，发布完成后把发行版上的 8 个资产逐个下回来，核对字节数与 SHA-256 是否与 `SHA256.json` 一致，并确认更新清单指向本版 tag、每个平台都有签名、URL 都落在已校验的资产里。已对 v1.8.18 的真实线上资产跑通（当时 8 个资产全部一致）。
 - 依赖许可清单可以校验漂移：`node scripts/generate-notices.mjs --check`（`npm run licenses:check`）只比对不写盘，CI 里 `cargo fetch --locked` 之后跑一次（非阻塞），依赖变更忘了重新生成清单不会再悄悄过去。
 - 发版 job 绑到 `environment: release`：仓库第一次跑会自动创建这个环境、行为与以前一致；要在发版前多一道人工确认，去 Settings → Environments 配 Required reviewers 即可，不用改 workflow。
 - 许可与署名口径写清：`docs/THIRD_PARTY_NOTICES.md` 新增「工程脚本与工作流」一节，说明 `version.mjs`、`release-artifacts.mjs`、`verify-*.mjs`、`check-toolchain.mjs` 等为本项目原创；以后若直接复制上游脚本进仓库，必须在文件头保留上游版权行与 `SPDX-License-Identifier`，并登记上游仓库、固定提交与涉及文件。`LICENSE` 增加指向该声明与 `licenses/` 归档的说明——本项目是原创开发、未复制上游代码，所以版权行仍只有本项目，不虚构上游署名。
