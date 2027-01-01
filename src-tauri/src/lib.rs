@@ -129,6 +129,14 @@ pub fn third_party_log(channel: &str, line: &str) {
     }
 }
 
+/// 本次启动以来未完成的凭据迁移问题（旧明文没迁成功、或已有的密文读不出来）。
+///
+/// 界面把它拼进「复制诊断」，让这些问题能被看见而不是静默留在磁盘上。
+#[tauri::command]
+fn secret_migration_report() -> Vec<String> {
+    crate::secret_store::pending_migration_issues()
+}
+
 /// 读出某个第三方通道的探测日志，供界面上一键复制回传，方便后期适配。
 #[tauri::command]
 fn third_party_probe_log(provider: String) -> String {
@@ -157,7 +165,8 @@ fn third_party_probe_log(provider: String) -> String {
     } else {
         &bytes[..]
     };
-    String::from_utf8_lossy(tail).into_owned()
+    // 探测日志里会有登录响应片段、手机号、令牌，复制前统一脱敏。
+    crate::redact::scrub(&String::from_utf8_lossy(tail))
 }
 mod midea;
 pub mod capabilities;
@@ -167,6 +176,8 @@ mod cooking;
 mod observed_properties;
 pub mod cloud_assistant;
 pub mod crypto;
+mod net_guard;
+pub mod redact;
 pub mod dashboard;
 #[cfg(feature = "desktop")]
 mod desktop_idle;
@@ -672,6 +683,9 @@ mod desktop {
         let limit = limit.unwrap_or(200).clamp(1, 500);
         Ok(tauri::async_runtime::spawn_blocking(move || {
             crate::monitor_log::recent(&did, limit)
+                .into_iter()
+                .map(|line| crate::redact::scrub(&line))
+                .collect::<Vec<_>>()
         })
         .await
         .unwrap_or_default())
@@ -1654,6 +1668,15 @@ mod desktop {
                         eprintln!("{}", error.message);
                     }
                 });
+                // 启动即把所有旧版明文凭据迁成密文：不再等用户打开相应页面才迁移，
+                // 失败也不再静默（写诊断日志，并留给界面「复制诊断」显示）。
+                tauri::async_runtime::spawn_blocking(|| {
+                    if let Ok(dir) = crate::app_settings::directory() {
+                        for line in crate::secret_store::migrate_directory(&dir) {
+                            eprintln!("[secret-store] {line}");
+                        }
+                    }
+                });
                 #[cfg(all(feature = "ui-inspect", debug_assertions))]
                 {
                     // Builder paths are absolute; an independent folder avoids
@@ -1677,6 +1700,7 @@ mod desktop {
             })
             .invoke_handler(crate::desktop_widgets::guard(tauri::generate_handler![
                 crate::third_party_probe_log,
+                crate::secret_migration_report,
                 crate::camera_decode::camera_decode_open,
                 crate::camera_decode::camera_decode_viewport,
                 crate::camera_decode::camera_decode_feed,

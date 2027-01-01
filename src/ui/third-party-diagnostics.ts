@@ -1,6 +1,7 @@
 /** 第三方通道的统一诊断：把当前状态快照和接口日志拼成一段纯文本，一键复制回传。 */
 import {invoke} from '@tauri-apps/api/core';
 import {element} from './dom';
+import {scrubDiagnostic} from './redact';
 
 export type ThirdPartyChannel =
   'haier' | 'midea' | 'lan-camera' | 'ecovacs' | 'xiaoyi' | 'hejiaqin' | 'ezviz';
@@ -17,14 +18,8 @@ const CHANNEL_LABELS: Record<ThirdPartyChannel, string> = {
 
 const SENSITIVE_KEY = /pass(word)?|token|session|secret|passid|cookie|authorization/i;
 
-/** 号码/验证码/长令牌二次脱敏：日志在后端已脱敏一遍，这里再兜一层，
- *  免得状态快照里以别的字段名混进来的手机号、验证码和签名串被一起复制走。 */
-function scrub(text: string): string {
-  return text
-    .replace(/(?<!\d)(\d{3})\d{4}(\d{4})(?!\d)/g, '$1****$2')
-    .replace(/(?<!\d)\d{6}(?!\d)/g, '<code>')
-    .replace(/[A-Za-z0-9_.-]{24,}/g, (run) => (/\d/.test(run) ? '<hidden>' : run));
-}
+/** 状态快照里的敏感字段直接隐藏，其余文本统一走 `scrubDiagnostic`。 */
+const scrub = scrubDiagnostic;
 
 /** 把快照转成单行 JSON，顺手把密码、令牌这类字段的值藏起来。 */
 function safeJson(value: unknown): string {
@@ -44,12 +39,22 @@ export async function thirdPartyDiagnosticsText(channel: ThirdPartyChannel, payl
   } catch {
     log = '';
   }
+  let issues: string[] = [];
+  try {
+    issues = (await invoke<string[]>('secret_migration_report')) ?? [];
+  } catch {
+    issues = [];
+  }
   const tail = scrub(log.trimEnd().split('\n').filter(Boolean).slice(-40).join('\n'));
-  return [
+  const rows = [
     `【${CHANNEL_LABELS[channel]}】诊断 · ${stamp}`,
     `状态：${safeJson(payload)}`,
     tail ? `接口日志（最近 40 行）：\n${tail}` : '接口日志：暂无记录，先点一次「刷新」再复制。',
-  ].join('\n');
+  ];
+  // 旧明文凭据没迁成功、或已有密文读不出来时，把问题一条条列出来，
+  // 不再让它只躺在磁盘上没人知道。
+  if (issues.length) rows.push(`凭据存储提示：\n${issues.map((line) => `- ${scrub(line)}`).join('\n')}`);
+  return rows.join('\n');
 }
 
 /** 复制文本到剪贴板，navigator.clipboard 不可用时退回选中复制。 */

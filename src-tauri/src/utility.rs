@@ -190,7 +190,17 @@ fn store_path() -> Result<PathBuf> {
 /// 不落明文 JSON。旧版本写下的明文 `utility.json` 由 `load_json` 在解析成功后自动改写成密文。
 fn load_store() -> UtilityStore {
     let Ok(path) = store_path() else { return UtilityStore::default() };
-    crate::secret_store::load_json(&path).unwrap_or_default()
+    if let Some(store) = crate::secret_store::load_json(&path) {
+        return store;
+    }
+    // 文件存在却读不出来（密钥丢了、内容坏了）不能当成「没有账号」静默处理，
+    // 否则用户会以为账号被清空，而磁盘上那份东西的状态也没人知道。
+    if path.exists() {
+        crate::secret_store::record_migration_issue(format!(
+            "utility.json: 已存在的电网凭据无法解密，按未登录处理，原文件未改动"
+        ));
+    }
+    UtilityStore::default()
 }
 
 fn save_store(store: &UtilityStore) -> Result<()> {

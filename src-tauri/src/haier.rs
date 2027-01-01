@@ -303,7 +303,10 @@ async fn api_gateway(account: &Account) -> Result<String, String> {
     let content: Value = response.json().await.map_err(|_| "海尔网关地址响应无法解析。".to_string())?;
     check_ret(&content)?;
     let addr = content["agAddr"].as_str().ok_or_else(|| "海尔网关地址为空。".to_string())?;
-    Ok(addr.replace("http://", "wss://"))
+    // agAddr 由海尔服务端下发，后面所有网关请求都带 accessToken，
+    // 所以只接受 haier.net 之下的地址，并把明文 http/ws 一律抬成 wss。
+    crate::net_guard::wss(addr, crate::net_guard::HAIER)
+        .ok_or_else(|| "海尔网关地址不在授信域名内，已拒绝使用。".to_string())
 }
 
 fn value_text(value: &Value) -> String {

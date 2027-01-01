@@ -1651,21 +1651,34 @@ export class App {
     catch(error){this.haierError=normalizeError(error).message;}
     finally{this.haierBusy=false;this.render();}
   }
-  private haierRefresh():void{
+  private async haierRefresh():Promise<void>{
     if(this.haierBusy)return;
+    // 刷新发出时记下账号代际：回来如果账号已经换过（或已退出），这份结果属于上一个账号，丢掉。
+    const token=this.thirdPartyEpoch('haier');
     this.haierBusy=true;this.haierError=undefined;this.render();
-    void haierRefreshApi().then(next=>{this.haier=next;if(next.error)this.haierError=next.error;})
-      .catch(error=>{this.haierError=normalizeError(error).message;})
-      .finally(()=>{this.haierBusy=false;this.render();});
+    try{
+      const next=await haierRefreshApi();
+      if(this.thirdPartyStale('haier',token))return;
+      this.haier=next;if(next.error)this.haierError=next.error;
+    }catch(error){
+      if(this.thirdPartyStale('haier',token))return;
+      this.haierError=normalizeError(error).message;
+    }
+    finally{this.haierBusy=false;this.render();}
   }
   private async haierControl(deviceId:string,values:Record<string,unknown>):Promise<void>{
     if(this.haierBusy)return;
+    const token=this.thirdPartyEpoch('haier');
     this.haierBusy=true;this.haierError=undefined;this.render();
     try{
       await haierSetApi(deviceId,values);
+      if(this.thirdPartyStale('haier',token))return;
       // 网关下发后稍等一下再拉一次快照，让界面拿到设备确认后的状态。
       await new Promise(resolve=>setTimeout(resolve,700));
-      this.haier=await haierRefreshApi();if(this.haier.error)this.haierError=this.haier.error;
+      if(this.thirdPartyStale('haier',token))return;
+      const next=await haierRefreshApi();
+      if(this.thirdPartyStale('haier',token))return;
+      this.haier=next;if(next.error)this.haierError=next.error;
     }catch(error){this.haierError=normalizeError(error).message;}
     finally{this.haierBusy=false;this.render();}
   }
@@ -1783,12 +1796,19 @@ export class App {
     catch(error){this.ezvizError=normalizeError(error).message;}
     finally{this.ezvizBusy=false;this.render();}
   }
-  private ezvizRefresh():void{
+  private async ezvizRefresh():Promise<void>{
     if(this.ezvizBusy)return;
+    const token=this.thirdPartyEpoch('ezviz');
     this.ezvizBusy=true;this.ezvizError=undefined;this.render();
-    void ezvizRefreshApi().then(next=>{this.ezviz=next;if(next.error)this.ezvizError=next.error;})
-      .catch(error=>{this.ezvizError=normalizeError(error).message;})
-      .finally(()=>{this.ezvizBusy=false;this.render();});
+    try{
+      const next=await ezvizRefreshApi();
+      if(this.thirdPartyStale('ezviz',token))return;
+      this.ezviz=next;if(next.error)this.ezvizError=next.error;
+    }catch(error){
+      if(this.thirdPartyStale('ezviz',token))return;
+      this.ezvizError=normalizeError(error).message;
+    }
+    finally{this.ezvizBusy=false;this.render();}
   }
   private ezvizHost(){
     return {
@@ -1816,7 +1836,10 @@ export class App {
       }
       if(next.loggedIn&&!next.connected&&!next.loading&&!next.error&&!this.xiaoyiAutoRefreshing){
         this.xiaoyiAutoRefreshing=true;
+        // 自动刷新也要带代际：等待期间账号被替换或退出时，这份快照不能再写回界面。
+        const autoToken=this.thirdPartyEpoch('xiaoyi');
         void xiaoyiRefreshApi().then(refreshed=>{
+          if(this.thirdPartyStale('xiaoyi',autoToken))return;
           const changed=JSON.stringify(refreshed)!==JSON.stringify(this.xiaoyi);
           this.xiaoyi=refreshed;if(refreshed.error)this.xiaoyiError=refreshed.error;
           if(changed){this.patchDashboard();if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();}
@@ -1872,8 +1895,11 @@ export class App {
   private async pollXiaoyiQr():Promise<void>{
     if(this.xiaoyiQrPolling||this.disposed)return;
     this.xiaoyiQrPolling=true;
+    const token=this.thirdPartyEpoch('xiaoyi');
     try{
       const result=await xiaoyiQrPollApi();
+      // 轮询期间换了账号（或已经退出）：这份扫码结果属于上一次登录，直接作废并停轮询。
+      if(this.thirdPartyStale('xiaoyi',token)){this.stopXiaoyiQrPoll();return;}
       this.xiaoyi=result.snapshot;
       if(result.status==='success'){this.stopXiaoyiQrPoll();this.xiaoyiError=undefined;}
       else if(result.status==='expired'){this.stopXiaoyiQrPoll();this.xiaoyiError=result.error??'二维码已失效，请刷新。';}
@@ -1895,11 +1921,16 @@ export class App {
   }
   private async xiaoyiRefresh():Promise<void>{
     if(this.xiaoyiBusy)return;
+    const token=this.thirdPartyEpoch('xiaoyi');
     this.xiaoyiBusy=true;this.xiaoyiError=undefined;this.render();
     try{
       const next=await xiaoyiRefreshApi();
+      if(this.thirdPartyStale('xiaoyi',token))return;
       this.xiaoyi=next;if(next.error)this.xiaoyiError=next.error;
-    }catch(error){this.xiaoyiError=normalizeError(error).message;}
+    }catch(error){
+      if(this.thirdPartyStale('xiaoyi',token))return;
+      this.xiaoyiError=normalizeError(error).message;
+    }
     finally{this.xiaoyiBusy=false;this.render();}
   }
   private async xiaoyiFetchMedia(deviceId:string,quality?:string):Promise<void>{
@@ -1945,7 +1976,9 @@ export class App {
       }
       if(next.loggedIn&&!next.connected&&!next.loading&&!next.error&&!this.hejiaqinAutoRefreshing){
         this.hejiaqinAutoRefreshing=true;
+        const autoToken=this.thirdPartyEpoch('hejiaqin');
         void hejiaqinRefreshApi().then(refreshed=>{
+          if(this.thirdPartyStale('hejiaqin',autoToken))return;
           const changed=JSON.stringify(refreshed)!==JSON.stringify(this.hejiaqin);
           this.hejiaqin=refreshed;if(refreshed.error)this.hejiaqinError=refreshed.error;
           if(changed){this.patchDashboard();if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.arrangement)this.render();}
@@ -2000,9 +2033,17 @@ export class App {
   }
   private async unicomRefresh():Promise<void>{
     if(this.unicomBusy)return;
+    const token=this.thirdPartyEpoch('unicom');
     this.unicomBusy=true;this.render();
-    try{const next=await unicomRefreshApi();this.unicom=next;if(next.error)this.unicomError=next.error;this.patchDashboard();}
-    catch(error){this.unicomError=normalizeError(error).message;}
+    try{
+      const next=await unicomRefreshApi();
+      if(this.thirdPartyStale('unicom',token))return;
+      this.unicom=next;if(next.error)this.unicomError=next.error;this.patchDashboard();
+    }
+    catch(error){
+      if(this.thirdPartyStale('unicom',token))return;
+      this.unicomError=normalizeError(error).message;
+    }
     finally{this.unicomBusy=false;this.render();}
   }
   private async hejiaqinSendCode(phone:string):Promise<void>{
@@ -2060,12 +2101,17 @@ export class App {
   }
   private async hejiaqinRefresh():Promise<void>{
     if(this.hejiaqinBusy)return;
+    const token=this.thirdPartyEpoch('hejiaqin');
     this.hejiaqinBusy=true;this.hejiaqinError=undefined;this.render();
     try{
       const next=await hejiaqinRefreshApi();
+      if(this.thirdPartyStale('hejiaqin',token))return;
       this.hejiaqin=next;if(next.error)this.hejiaqinError=next.error;
       this.patchDashboard();
-    }catch(error){this.hejiaqinError=normalizeError(error).message;}
+    }catch(error){
+      if(this.thirdPartyStale('hejiaqin',token))return;
+      this.hejiaqinError=normalizeError(error).message;
+    }
     finally{this.hejiaqinBusy=false;this.render();}
   }
   /** 在看板监控清单点击任意摄像头后，打开监控墙并直接放大到它的实时画面。 */
@@ -2197,17 +2243,26 @@ export class App {
     catch(error){this.mideaError=normalizeError(error).message;}
     finally{this.mideaBusy=false;this.render();}
   }
-  private mideaRefresh():void{
+  private async mideaRefresh():Promise<void>{
     if(this.mideaBusy)return;
+    const token=this.thirdPartyEpoch('midea');
     this.mideaBusy=true;this.mideaError=undefined;this.render();
-    void mideaRefreshApi().then(next=>{this.midea=next;if(next.error&&!next.devices.some(d=>d.online))this.mideaError=next.error;})
-      .catch(error=>{this.mideaError=normalizeError(error).message;})
-      .finally(()=>{this.mideaBusy=false;this.render();});
+    try{
+      const next=await mideaRefreshApi();
+      if(this.thirdPartyStale('midea',token))return;
+      this.midea=next;if(next.error&&!next.devices.some(d=>d.online))this.mideaError=next.error;
+    }catch(error){
+      if(this.thirdPartyStale('midea',token))return;
+      this.mideaError=normalizeError(error).message;
+    }
+    finally{this.mideaBusy=false;this.render();}
   }
   /** 美的页面停留时的静默刷新：不显示忙态，避免打断操作。 */
   private async refreshMideaQuiet():Promise<void>{
     if(!isTauri()||this.mideaBusy)return;
-    try{const next=await mideaRefreshApi();this.midea=next;}
+    // 静默轮询同样要带代际：登出后迟到的轮询结果不能把「已登录」写回界面。
+    const token=this.thirdPartyEpoch('midea');
+    try{const next=await mideaRefreshApi();if(this.thirdPartyStale('midea',token))return;this.midea=next;}
     catch{/* 静默轮询失败不打扰界面。 */}
   }
   private async mideaControl(deviceId:string,values:Record<string,unknown>):Promise<void>{

@@ -4,6 +4,7 @@ import {api} from '../api';
 import {normalizeError} from '../logic';
 import {button,element} from './dom';
 import {dismissOnBackdrop} from './dialog-dismiss';
+import {scrubDiagnostic} from './redact';
 import './camera-diagnostics.css';
 
 export interface DiagnosticsView {
@@ -13,7 +14,8 @@ export interface DiagnosticsView {
 }
 
 export function diagnosticsText(view:DiagnosticsView):string{
- return [view.title,view.error??'',...view.lines].filter(Boolean).join('\n');
+ // 连接日志里会带设备序列号、账号标识和接口回包片段，复制前统一脱敏。
+ return scrubDiagnostic([view.title,view.error??'',...view.lines].filter(Boolean).join('\n'));
 }
 
 export function showCameraDiagnostics(owner:HTMLElement,did:string,name:string):void{

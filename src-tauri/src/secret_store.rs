@@ -229,6 +229,117 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+/// 由本模块管理的凭据文件（相对应用数据目录）。
+///
+/// 启动时按这张表主动迁移，旧版本留在磁盘上的明文不必等用户打开对应页面才被发现。
+pub const MANAGED_FILES: &[&str] = &[
+    "utility.json",
+    "midea-account-v1.json",
+    "haier-account-v1.json",
+    "hejiaqin-account-v1.json",
+    "xiaoyi-account-v1.json",
+    "ezviz-account-v1.json",
+    "unicom-account-v1.json",
+    "third-party-ecovacs-account-v1.json",
+    "third-party-lan-cameras-v1.json",
+];
+
+static MIGRATION_ISSUES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+fn migration_issues() -> &'static Mutex<Vec<String>> {
+    MIGRATION_ISSUES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// 记一条迁移问题：写进诊断日志，并留给界面「复制诊断」时显示，
+/// 不再像以前那样 `let _ =` 静默丢掉。
+pub fn record_migration_issue(issue: String) {
+    eprintln!("[secret-store] {issue}");
+    if let Ok(mut guard) = migration_issues().lock() {
+        if guard.len() < 32 {
+            guard.push(issue);
+        }
+    }
+}
+
+/// 自本次进程启动以来尚未解决的迁移问题。
+pub fn pending_migration_issues() -> Vec<String> {
+    migration_issues()
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Migration {
+    /// 文件不存在。
+    Absent,
+    /// 已经是加密信封，无需迁移。
+    Encrypted,
+    /// 本次已把旧明文改写成密文。
+    Migrated,
+    /// 迁移失败，文件仍是明文。
+    Failed,
+}
+
+/// 主动迁移单个文件：明文 → 密文。
+///
+/// 与 `load_json` 的懒迁移不同，这里不需要先有调用方去读文件，
+/// 而且失败一定留痕（`pending_migration_issues`）。
+pub fn migrate_file(path: &Path) -> Migration {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Migration::Absent,
+        Err(error) => {
+            record_migration_issue(format!("{}: 无法读取（{error}），迁移未完成", path.display()));
+            return Migration::Failed;
+        }
+    };
+    if parse_envelope(&bytes).is_some() {
+        return Migration::Encrypted;
+    }
+    if looks_like_envelope(&bytes) {
+        record_migration_issue(format!(
+            "{}: 是无法识别的加密信封版本，未改动；请检查主密钥是否被替换",
+            path.display()
+        ));
+        return Migration::Failed;
+    }
+    let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => {
+            record_migration_issue(format!("{}: 内容既不是密文也不是合法 JSON，未改动", path.display()));
+            return Migration::Failed;
+        }
+    };
+    match save_json(path, &value) {
+        Ok(()) => {
+            restrict_permissions(path);
+            Migration::Migrated
+        }
+        Err(_) => {
+            record_migration_issue(format!(
+                "{}: 加密改写失败，文件仍是明文，下次启动重试",
+                path.display()
+            ));
+            Migration::Failed
+        }
+    }
+}
+
+/// 启动时把数据目录下所有旧明文凭据一次性迁移。
+pub fn migrate_directory(dir: &Path) -> Vec<String> {
+    let mut report = Vec::new();
+    for name in MANAGED_FILES {
+        let path = dir.join(name);
+        match migrate_file(&path) {
+            Migration::Migrated => report.push(format!("{name}: 已从明文迁移为加密存储")),
+            Migration::Failed => report.push(format!("{name}: 迁移失败，仍为明文")),
+            Migration::Absent | Migration::Encrypted => {}
+        }
+    }
+    report
+}
+
 /// 读取并解密 `path`；旧版明文文件在成功解析后自动改写为密文。
 ///
 /// 文件不存在、内容损坏、密钥丢失或解密失败时返回 `None`，且不会改动原文件。
@@ -249,8 +360,11 @@ pub fn load_json<T: DeserializeOwned + Serialize>(path: &Path) -> Option<T> {
         None => Zeroizing::new(bytes.clone()),
     };
     let value: T = serde_json::from_slice(plaintext.as_slice()).ok()?;
-    if legacy {
-        let _ = save_json(path, &value);
+    if legacy && save_json(path, &value).is_err() {
+        record_migration_issue(format!(
+            "{}: 旧明文迁移为密文失败，本次仍以明文留在磁盘上，下次启动重试",
+            path.display()
+        ));
     }
     Some(value)
 }

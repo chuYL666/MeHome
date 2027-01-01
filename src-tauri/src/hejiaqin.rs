@@ -820,7 +820,9 @@ fn raw_base_url(raw: &Value) -> String {
         .find_map(|key| raw.get(*key).and_then(Value::as_str))
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| value.trim_end_matches('/').to_string())
+        // 这个 baseUrl 是登录响应里下发的，随后的设备/媒体请求都带 jwtoken，
+        // 所以只认 komect.com 之下的 https 地址，其余一律丢弃。
+        .and_then(|value| crate::net_guard::https(value, crate::net_guard::KOMECT))
         .unwrap_or_else(|| VIDEO_BASE.to_string())
 }
 
@@ -1409,10 +1411,9 @@ fn webplayer_region_base(region: &str) -> String {
     if base.is_empty() {
         base = "file-cs2-node-media.camera.komect.com:50443".to_string();
     }
-    if !base.starts_with("http://") && !base.starts_with("https://") {
-        base = format!("https://{base}");
-    }
-    base
+    // region 同样是服务端下发，直播 URL 里带着分享令牌，所以只认 komect.com 的 https 地址。
+    crate::net_guard::https(&base, crate::net_guard::KOMECT)
+        .unwrap_or_else(|| "https://file-cs2-node-media.camera.komect.com:50443".to_string())
 }
 
 /// 拼出 WebPlayer SDK 等价的直播地址：`wss://{region}/h5player/live?_paramStr_=<编码参数>`。
