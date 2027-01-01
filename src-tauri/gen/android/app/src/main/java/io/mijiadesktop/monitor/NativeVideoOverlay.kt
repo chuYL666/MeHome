@@ -89,11 +89,16 @@ class NativeVideoOverlay(private val activity: MainActivity) {
       val extraX = width * (ratio - 1f) / 2f
       val extraY = height * (ratio - 1f) / 2f
       val viewParams = tile.view.layoutParams as FrameLayout.LayoutParams
-      viewParams.leftMargin = ((extraX + panX) * density).toInt()
-      viewParams.topMargin = ((extraY + panY) * density).toInt()
+      // 放大后的 view 比裁切框大，要让内容居中，必须往左上偏移半个多出来的尺寸（负值），
+      // 再叠加手指平移；写成 +extra 会让画面整体偏右下、左上留空。这里用 translation 表达，
+      // 不动 layout，避免负 margin 在个别机型上的怪行为。
+      viewParams.leftMargin = 0
+      viewParams.topMargin = 0
       viewParams.width = (width * ratio * density).toInt().coerceAtLeast(1)
       viewParams.height = (height * ratio * density).toInt().coerceAtLeast(1)
       tile.view.layoutParams = viewParams
+      tile.view.translationX = (panX - extraX) * density
+      tile.view.translationY = (panY - extraY) * density
       tile.view.visibility = View.VISIBLE
       container.bringToFront()
       tile.frame.bringToFront()

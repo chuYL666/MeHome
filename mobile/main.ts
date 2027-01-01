@@ -348,6 +348,9 @@ class Tile {
     this.liveRecording = false;
     this.liveRecordStartedAt = 0;
     this.liveRecordTimer = undefined;
+    // 起停录制是异步的：连点两下会同时发两次开始/停止，后端的录制槽位只认一个，
+    // 就会出现「点两次以为在录、其实一次都没录」或者录到半截。这里用一把锁串起来。
+    this.liveRecordBusy = false;
     // 回放：当前正在播的那一段，以及「下载」流程的状态。
     this.activeClip = undefined;
     this.downloading = false;
@@ -2075,8 +2078,14 @@ class Tile {
       flash('回放中不能录直播，先返回直播再录');
       return;
     }
+    if (this.liveRecordBusy) return;
     if (this.liveRecording) {
-      await this.stopLiveRecord(true);
+      this.liveRecordBusy = true;
+      try {
+        await this.stopLiveRecord(true);
+      } finally {
+        this.liveRecordBusy = false;
+      }
       return;
     }
     if (!this.recordHook) {
@@ -2096,11 +2105,14 @@ class Tile {
       width = 1920;
       height = Math.max(16, Math.round(1920 / aspect));
     }
+    this.liveRecordBusy = true;
     try {
       await this.recordHook(true, { width, height, lensId: this.lens });
     } catch (error) {
       flash(`开始录制失败：${error?.message || error}`);
       return;
+    } finally {
+      this.liveRecordBusy = false;
     }
     this.liveRecording = true;
     this.liveRecordStartedAt = Date.now();
@@ -5959,6 +5971,11 @@ el('logout').addEventListener('click', async () => {
     localStorage.removeItem(DASH_CACHE_KEY);
     localStorage.removeItem(THUMB_STORE_KEY);
     localStorage.removeItem('mijia.mobile.current-home');
+    // 回放位置记忆是按摄像头 did 存的，里面还带着对方的日期和片段时刻，
+    // 换账号后不该让下一个人看到上一家的回放足迹，这里一并清掉。
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('mehome.pb.pos.')) localStorage.removeItem(key);
+    }
     thumbStore.clear();
   } catch {
     /* 存储不可用时没有可清的东西 */
