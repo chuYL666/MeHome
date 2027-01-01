@@ -973,6 +973,9 @@ class Tile {
       } catch {
         /* 播放器可能已经释放 */
       }
+      // 销毁后必须断开引用：mpegts 内部还有异步队列，实例留着会被后续
+      // load/attach 打到已释放的对象上（报 reading 'emit' 之类）。
+      this.player = undefined;
     }
     this.push = undefined;
     this.queue = [];
@@ -2816,6 +2819,7 @@ class Tile {
     } catch {
       /* 已经释放过的播放器不再二次处理 */
     }
+    this.player = undefined;
   }
 
   diag() {

@@ -10,13 +10,13 @@
   </head>
   <body>
     <!-- 启动兜底：这段不依赖 style.css，页面一加载就能看见，用来暴露“白/黑屏但没界面”的真实原因。 -->
-    <div id="boot-guard" style="position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px;background:#0E1514;color:#E8F5EF;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all">米家九宫格 1.3.50 启动中…</div>
+    <div id="boot-guard" style="position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px;background:#0E1514;color:#E8F5EF;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all">米家九宫格 %VITE_APP_VERSION% 启动中…</div>
     <script>
       (function () {
         var guard = document.getElementById('boot-guard');
         function put(text) {
           if (!guard) return;
-          guard.textContent = '米家九宫格 1.3.50 · ' + text;
+          guard.textContent = '米家九宫格 %VITE_APP_VERSION% · ' + text;
           guard.style.display = 'block';
         }
         window.__miHomeGuard = put;
@@ -27,7 +27,15 @@
         }, true);
         window.addEventListener('unhandledrejection', function (event) {
           var reason = event.reason;
-          put('运行出错 ' + String((reason && (reason.message || reason)) || '未知原因'));
+          var text = String((reason && (reason.message || reason)) || '未知原因');
+          // mpegts 在播放器销毁后仍会跑完手上的异步队列，那些回调落在已释放的
+          // 事件发射器上就会冒出 reading 'emit' / 'unload' 之类的报错。
+          // 画面不受影响，没必要把它顶在屏幕上吓人，只在控制台留一条。
+          if (/reading '(emit|unload|destroy|pause)'/.test(text) || /_?emitter/i.test(text)) {
+            if (window.console) console.warn('忽略已释放播放器的回调：' + text);
+            return;
+          }
+          put('运行出错 ' + text);
         });
         setTimeout(function () {
           if (window.__miHomeBooted !== true) put('前端脚本没有运行，资源可能没加载到');
