@@ -3,7 +3,7 @@
 
   用法：
     powershell -ExecutionPolicy Bypass -File .\3-build.ps1
-    powershell -ExecutionPolicy Bypass -File .\3-build.ps1 -RepoDir D:\code\MiHome-win
+    powershell -ExecutionPolicy Bypass -File .\3-build.ps1 -RepoDir D:\code\MeHome
 #>
 param(
     [string]$RepoDir = ''
@@ -55,17 +55,17 @@ Step '定位代码目录'
 
 if (-not $RepoDir) {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-    if (Test-Path (Join-Path $here 'MiHome-win\package.json')) { $RepoDir = Join-Path $here 'MiHome-win' }
+    if (Test-Path (Join-Path $here 'MeHome\package.json')) { $RepoDir = Join-Path $here 'MeHome' }
     elseif (Test-Path (Join-Path $here 'package.json')) { $RepoDir = $here }
     # 脚本放在仓库里的 docs/cloud-setup/ 时，仓库根是上两级
     elseif (Test-Path (Join-Path $here '..\..\package.json')) { $RepoDir = (Resolve-Path (Join-Path $here '..\..')).Path }
-    else { $RepoDir = Join-Path (Get-Location) 'MiHome-win' }
+    else { $RepoDir = Join-Path (Get-Location) 'MeHome' }
 }
 
 if (-not (Test-Path (Join-Path $RepoDir 'package.json'))) {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail '没有 git，无法 clone'; exit 1 }
-    Step "克隆 chuYL666/MiHome-win 到 $RepoDir"
-    & git clone --depth 1 https://github.com/chuYL666/MiHome-win.git $RepoDir
+    Step "克隆 chuYL666/MeHome 到 $RepoDir"
+    & git clone --depth 1 https://github.com/chuYL666/MeHome.git $RepoDir
     if ($LASTEXITCODE -ne 0) { Fail 'clone 失败。GitHub 不可达的话，用离线源码包解压后再指定 -RepoDir'; exit 1 }
 }
 Good "代码目录: $RepoDir"

@@ -18,11 +18,11 @@ if (arg === '--check') {
     reference.match(referenceVersion)?.[2]];
   if (!semver.test(version) || versions.some(value => value !== version)) throw Error('Project versions differ. Run npm run version:set -- <version>.');
   if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `v${version}`) throw Error('Release tag must exactly match the project version.');
-  // 发行产物里的两份更新清单（新旧命名各一份）必须跟着版本走，别让 1.8.3 及更早的客户端读到旧版或别的版本。
+  // 发行产物里的更新清单必须跟着版本走，别让客户端读到旧版或别的版本。
   // 只校验本轮真的出过包的产物目录：SHA256.json 是 release-artifacts.mjs 的落款，
   // 目录里留着的上一代文件不能拿来判定当前版本。
   if (fs.existsSync('release-assets/SHA256.json') && json('release-assets/SHA256.json').version === version) {
-    for (const name of ['release-assets/latest.json', 'release-assets/latest-mehome.json']) {
+    for (const name of ['release-assets/latest-mehome.json']) {
       if (!fs.existsSync(name)) continue;
       const manifest = json(name);
       if (manifest.version !== version) throw Error(`${name} reports ${manifest.version}, expected ${version}.`);

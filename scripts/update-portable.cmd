@@ -4,7 +4,7 @@ chcp 936 >nul 2>&1
 title MeHome 一键更新
 
 set "SELF_DIR=%~dp0"
-set "RELEASE_URL=https://github.com/chuYL666/MiHome-win/releases/download/v1.3.36/mijia-desktop-v1.3.36-windows-x64-portable.zip"
+set "RELEASE_URL=https://github.com/chuYL666/MeHome/releases/download/v1.3.36/mijia-desktop-v1.3.36-windows-x64-portable.zip"
 set "ZIP=%~1"
 set "TARGET=%~2"
 

@@ -84,7 +84,7 @@ pub fn open_app_release_notes() -> Result<()> {
     open_project_url(&format!("{REPOSITORY_URL}/releases"))
 }
 /// 反馈统一走仓库的 Issues，不再开邮件客户端：邮件里贴不了截图，也追不到进展。
-const REPOSITORY_URL: &str = "https://github.com/chuYL666/MiHome-win";
+const REPOSITORY_URL: &str = "https://github.com/chuYL666/MeHome";
 
 /// 反馈页的模板：标题先标好是反馈，正文按现象、复现步骤、版本三段留好位置，
 /// 用户不用对着空白页想该写什么。查询串按表单规则转义，中文不会把链接拼坏。

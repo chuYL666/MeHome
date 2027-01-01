@@ -1,4 +1,4 @@
-export const project = 'chuYL666/MiHome-win';
+export const project = 'chuYL666/MeHome';
 export const repository = `https://github.com/${project}`;
 export const releasesPage = `${repository}/releases`;
 export const latestReleasePage = `${releasesPage}/latest`;
@@ -17,7 +17,7 @@ export function windowsRelease(release: unknown): WindowsRelease | null {
   if (draft !== false || prerelease !== false || typeof tag_name !== 'string'
       || !/^v\d+\.\d+\.\d+$/.test(tag_name) || !Array.isArray(assets)) return null;
   const version = tag_name.slice(1);
-  const names = [`MiHome-win-v${version}-windows-x64-portable.zip`, `mijia-desktop-v${version}-windows-x64-portable.zip`, `mijia-desktop-${version}-portable.zip`];
+  const names = [`MeHome-v${version}-windows-x64-portable.zip`, `mijia-desktop-v${version}-windows-x64-portable.zip`, `mijia-desktop-${version}-portable.zip`];
   const portable = names.map(name => {
     const url = `${releasesPage}/download/${tag_name}/${name}`;
     return assets.some(asset => asset?.name === name && asset?.state === 'uploaded'

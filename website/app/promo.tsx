@@ -70,7 +70,7 @@ function Preview({instance,mode,onMode}:{instance:'hero'|'showcase';mode:DemoMod
   if(document.fullscreenElement){await exitFullscreen();return;}
   try{await node.requestFullscreen();}catch{node.setAttribute('aria-description','当前浏览器无法进入全屏');}
  };
- return <div className={'preview-container preview-'+instance}><div ref={windowRef} className={'desktop-window'+(mode==='monitor'?' is-monitor':'')}><div className="titlebar"><img src={siteAsset('app-icon-blue.svg')} width="20" height="20" alt=""/><span className="titlebar-name">MiHome-win</span><span className="titlebar-mode">{mode==='monitor'?'监控模式':'米家模式'}</span>{mode==='monitor'&&<div className="preview-monitor-actions"><button type="button" onClick={()=>{void exitFullscreen();onMode?.('devices');}}>退出监控</button><button ref={fullscreenButton} type="button" disabled={!canFullscreen} aria-pressed={fullscreen} onClick={()=>{void toggleFullscreen();}}>{fullscreen?'退出全屏':'全屏'}</button></div>}<WindowCaptionIcons/></div><DemoFrame instance={instance} mode={mode} onMode={onMode} fullscreen={fullscreen} onExitFullscreen={exitFullscreen}/></div></div>;
+ return <div className={'preview-container preview-'+instance}><div ref={windowRef} className={'desktop-window'+(mode==='monitor'?' is-monitor':'')}><div className="titlebar"><img src={siteAsset('app-icon-blue.svg')} width="20" height="20" alt=""/><span className="titlebar-name">MeHome</span><span className="titlebar-mode">{mode==='monitor'?'监控模式':'米家模式'}</span>{mode==='monitor'&&<div className="preview-monitor-actions"><button type="button" onClick={()=>{void exitFullscreen();onMode?.('devices');}}>退出监控</button><button ref={fullscreenButton} type="button" disabled={!canFullscreen} aria-pressed={fullscreen} onClick={()=>{void toggleFullscreen();}}>{fullscreen?'退出全屏':'全屏'}</button></div>}<WindowCaptionIcons/></div><DemoFrame instance={instance} mode={mode} onMode={onMode} fullscreen={fullscreen} onExitFullscreen={exitFullscreen}/></div></div>;
 }
 
 const screenshots=[
@@ -134,7 +134,7 @@ export default function Promo(){
  return <div id="top"><a className="skip" href="#main">跳到主要内容</a>
   <header ref={header} className={'site-header'+(menu?' is-menu-open':'')} role={menu?'dialog':undefined} aria-modal={menu||undefined} aria-label={menu?'导航菜单':undefined}>
    <div className="nav-shell shell">
-    <a className="brand" href="#top" aria-label="MiHome-win 首页"><img src={siteAsset('app-icon-blue.svg')} width="34" height="34" alt=""/><span>MiHome-win</span></a>
+    <a className="brand" href="#top" aria-label="MeHome 首页"><img src={siteAsset('app-icon-blue.svg')} width="34" height="34" alt=""/><span>MeHome</span></a>
     <nav className="desktop-nav" aria-label="主导航">{navigation.map(item=><a key={item.href} href={item.href} target={item.external?'_blank':undefined} rel={item.external?'noreferrer':undefined}>{item.label}</a>)}</nav>
     <div className="header-actions"><a className="github-link" href={repo} target="_blank" rel="noreferrer" aria-label="在 GitHub 查看源码"><Icon name="github"/></a><a className="header-cta" href="#download"><Icon name="download"/>下载</a><button type="button" className="nav-toggle" ref={toggle} aria-label={menu?'关闭导航':'打开导航'} aria-controls="mobile-navigation" aria-expanded={menu} onClick={()=>setMenu(open=>!open)}><span className="nav-toggle-glyph" aria-hidden="true"><span/><span/><span/></span></button></div>
    </div>
@@ -155,8 +155,8 @@ export default function Promo(){
     </div>
     <div className="hero-visual">
      <div className="hero-shot-frame">
-      <div className="hero-shot-bar"><span className="shot-dots" aria-hidden="true"><i/><i/><i/></span><span>MiHome-win · 多路监控墙</span></div>
-      <img src={siteAsset('screenshots/monitor.jpg')} width="1440" height="810" alt="MiHome-win 多路监控墙界面：四路摄像机画面同屏显示" decoding="async"/>
+      <div className="hero-shot-bar"><span className="shot-dots" aria-hidden="true"><i/><i/><i/></span><span>MeHome · 多路监控墙</span></div>
+      <img src={siteAsset('screenshots/monitor.jpg')} width="1440" height="810" alt="MeHome 多路监控墙界面：四路摄像机画面同屏显示" decoding="async"/>
      </div>
      <div className="hero-float float-a"><span className="float-icon"><Icon name="grid"/></span><span><strong>多路同屏</strong><small>2×2 至 6×6 分屏</small></span></div>
      <div className="hero-float float-b"><span className="float-icon cyan"><Icon name="widget"/></span><span><strong>桌面小组件</strong><small>设备 / 监控固定到桌面</small></span></div>
@@ -262,12 +262,12 @@ export default function Promo(){
 
   <footer className="site-footer" inert={menu}>
    <div className="shell footer-main">
-    <div className="footer-brand"><a className="brand" href="#top"><img src={siteAsset('app-icon-blue.svg')} width="32" height="32" alt=""/><span>MiHome-win</span></a><p>免费开源的米家 Windows 客户端，让设备管理与多路监控更顺手。</p></div>
+    <div className="footer-brand"><a className="brand" href="#top"><img src={siteAsset('app-icon-blue.svg')} width="32" height="32" alt=""/><span>MeHome</span></a><p>免费开源的米家 Windows 客户端，让设备管理与多路监控更顺手。</p></div>
     <nav className="footer-column" aria-labelledby="footer-product"><h3 id="footer-product">了解产品</h3><a href="#screenshots">界面截图</a><a href="#features">功能亮点</a><a href="#showcase">交互演示</a><a href="#mcp">智能家居 MCP</a></nav>
     <nav className="footer-column" aria-labelledby="footer-resources"><h3 id="footer-resources">使用帮助</h3><a href={docs} target="_blank" rel="noreferrer">使用指南</a><a href={repo+'/blob/main/docs/PLATFORMS.md'} target="_blank" rel="noreferrer">平台支持</a><a href={repo+'/blob/main/CHANGELOG.md'} target="_blank" rel="noreferrer">更新日志</a><a href={siteAsset('licenses/THIRD_PARTY_NOTICES.md')} target="_blank" rel="noreferrer">第三方说明</a></nav>
     <nav className="footer-column" aria-labelledby="footer-community"><h3 id="footer-community">开源社区</h3><a href={repo} target="_blank" rel="noreferrer">查看源码</a><a href={repo+'/pulls'} target="_blank" rel="noreferrer">参与贡献</a><a href={repo+'/issues'} target="_blank" rel="noreferrer">问题反馈</a></nav>
    </div>
-   <div className="shell footer-bottom"><p>© 2026 MiHome-win · 原创代码采用 <a href={repo+'/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT 协议</a></p><p>开发者 <a href="https://github.com/chuYL666" target="_blank" rel="noreferrer">chuYL666</a></p></div>
+   <div className="shell footer-bottom"><p>© 2026 MeHome · 原创代码采用 <a href={repo+'/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT 协议</a></p><p>开发者 <a href="https://github.com/chuYL666" target="_blank" rel="noreferrer">chuYL666</a></p></div>
   </footer>
  </div>;
 }

@@ -93,7 +93,7 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJCOEI2QTIzNUZEMzQ4Q0IKUldUTFNOTmZJMnFMdXlWQ3dHY2RkOUpLQXVoSUhGUDdoN0s4RWVFTWhqeFZqd0FwTTN1UEN2UisK",
       "endpoints": [
         "https://fcbox-apk-center.app.workbuddy.host/gh/latest.json?sharecode=53XWPMSNJ2",
-        "https://github.com/chuYL666/MiHome-win/releases/latest/download/latest.json"
+        "https://github.com/chuYL666/MeHome/releases/latest/download/latest-mehome.json"
       ],
       "windows": {
         "installMode": "quiet"

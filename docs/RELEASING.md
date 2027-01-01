@@ -15,7 +15,7 @@
 - `mijia-desktop-v<版本>-windows-x64-setup.exe`
 - `mijia-desktop-v<版本>-windows-x64-portable.zip`
 - 上述两份包各自的 `.sig`
-- `latest.json`
+- `latest-mehome.json`
 - `SHA256SUMS`
 - `SHA256.json`
 
@@ -42,7 +42,7 @@ Tauri 更新签名与 Windows Authenticode 不同；当前没有商业代码签�
 
 ## 更新与依赖
 
-稳定版更新地址保持固定 GitHub 仓库。latest.json 为安装版和便携版分别提供签名包；预发布不替代稳定版。手动检查与更新行为见 [应用内更新](APP_UPDATES.md)。
+稳定版更新地址保持固定 GitHub 仓库。latest-mehome.json 为安装版和便携版分别提供签名包；预发布不替代稳定版。手动检查与更新行为见 [应用内更新](APP_UPDATES.md)。
 
 依赖变动后执行 `cargo fetch --locked` 与 `npm run licenses`，核对锁文件、许可清单和来源。仅删除当前清单已不再引用的生成许可目录；保留素材、字体、协议参考、补充许可和需要随附的源码归档。
 

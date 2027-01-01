@@ -1,5 +1,4 @@
-// 发布后自检：分别用「旧版客户端（≤1.8.3）」和「新版客户端（1.8.4）」的校验规则，
-// 核对线上发行版、码云镜像清单与附件是否都能通过，确保老用户能继续自动更新。
+// 发布后自检：按新版客户端的校验规则，核对线上发行版、码云镜像清单与附件是否都能通过。
 // 用法：node scripts/verify-update-compat.mjs 1.8.4
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,14 +9,13 @@ import {verifyUpdateSignature} from './updater-signatures.mjs';
 const version = process.argv[2];
 if (!version) throw Error('用法：node scripts/verify-update-compat.mjs <版本号>');
 const tag = `v${version}`;
-const REPOSITORY = 'chuYL666/MiHome-win';
-const GITEE_REPOSITORY = 'CHUYONGLIN/mihome-wins';
+const REPOSITORY = 'chuYL666/MeHome';
+const GITEE_REPOSITORY = 'CHUYONGLIN/MeHome';
 const token = process.env.GH_TOKEN ?? '';
 const headers = token ? {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json'} : {Accept: 'application/vnd.github+json'};
 
 const clients = [
-  {id: '旧版客户端', prefix: 'MiHome-win', manifest: 'latest.json'},
-  {id: '新版客户端', prefix: 'MeHome', manifest: 'latest-mehome.json'},
+  {id: '客户端', prefix: 'MeHome', manifest: 'latest-mehome.json'},
 ];
 const kinds = [
   {suffix: 'setup.exe', target: 'windows-x86_64'},

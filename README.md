@@ -4,15 +4,15 @@
 
 **在 Windows 上管理米家设备：一屏看全屋数据，一窗看多路监控。**
 
-<a href="https://github.com/chuYL666/MiHome-win/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/chuYL666/MiHome-win?style=for-the-badge&label=release&color=2563eb"></a>
-<a href="https://github.com/chuYL666/MiHome-win/releases"><img alt="累计下载量" src="https://img.shields.io/github/downloads/chuYL666/MiHome-win/total?style=for-the-badge&label=downloads&color=0e7490"></a>
+<a href="https://github.com/chuYL666/MeHome/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/chuYL666/MeHome?style=for-the-badge&label=release&color=2563eb"></a>
+<a href="https://github.com/chuYL666/MeHome/releases"><img alt="累计下载量" src="https://img.shields.io/github/downloads/chuYL666/MeHome/total?style=for-the-badge&label=downloads&color=0e7490"></a>
 <a href="LICENSE"><img alt="许可" src="https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge"></a>
 
-[下载 Windows 版](https://github.com/chuYL666/MiHome-win/releases/latest) ·
-[网站](https://chuyl666.github.io/MiHome-win/) ·
+[下载 Windows 版](https://github.com/chuYL666/MeHome/releases/latest) ·
+[网站](https://chuyl666.github.io/MeHome/) ·
 [更新日志](CHANGELOG.md) ·
 [MCP 指南](docs/MCP.md) ·
-[反馈](https://github.com/chuYL666/MiHome-win/issues)
+[反馈](https://github.com/chuYL666/MeHome/issues)
 
 </div>
 
@@ -83,7 +83,7 @@
 
 ## 下载与安装
 
-发布页提供 Windows x64 便携版：[最新 Release](https://github.com/chuYL666/MiHome-win/releases/latest)
+发布页提供 Windows x64 便携版：[最新 Release](https://github.com/chuYL666/MeHome/releases/latest)
 
 1. 下载 `MeHome-*-便携版.zip`，**完整解压**到任意目录。
 2. 运行目录里的 `mijia-desktop.exe`。
@@ -93,13 +93,13 @@
 
 ## 从源码运行
 
-[![构建状态](https://github.com/chuYL666/MiHome-win/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chuYL666/MiHome-win/actions/workflows/ci.yml)
+[![构建状态](https://github.com/chuYL666/MeHome/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chuYL666/MeHome/actions/workflows/ci.yml)
 
 客户端基于 Tauri 2、Rust 和 TypeScript。装好 Git、Node.js、Rust 及 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)后：
 
 ```bash
-git clone https://github.com/chuYL666/MiHome-win.git
-cd MiHome-win
+git clone https://github.com/chuYL666/MeHome.git
+cd MeHome
 npm ci
 npm run tauri -- dev
 ```
@@ -112,6 +112,6 @@ powershell -ExecutionPolicy Bypass -File .\docs\cloud-setup\1-check-env.ps1
 
 ## 反馈与许可
 
-发现问题请到 [GitHub Issues](https://github.com/chuYL666/MiHome-win/issues) 提交版本号、系统版本和脱敏后的复现步骤，**不要附账号令牌、密钥或家庭画面**。
+发现问题请到 [GitHub Issues](https://github.com/chuYL666/MeHome/issues) 提交版本号、系统版本和脱敏后的复现步骤，**不要附账号令牌、密钥或家庭画面**。
 
 MeHome 是独立第三方客户端，与小米或米家无隶属关系。原创代码采用 [MIT 许可](LICENSE)。第三方素材、字体及依赖遵循各自许可，详见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。

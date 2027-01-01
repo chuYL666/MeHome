@@ -12,7 +12,7 @@ const record = JSON.parse(fs.readFileSync(path.join(dir, 'SHA256.json'), 'utf8')
 if (record.version !== version) throw Error(`SHA256.json 版本 ${record.version} 与项目版本 ${version} 不一致。`);
 if (!Array.isArray(record.artifacts) || !record.artifacts.length) throw Error('SHA256.json 没有记录任何资产。');
 
-const repository = process.env.GITHUB_REPOSITORY ?? 'chuYL666/MiHome-win';
+const repository = process.env.GITHUB_REPOSITORY ?? 'chuYL666/MeHome';
 const base = `https://github.com/${repository}/releases/download/v${version}/`;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -26,7 +26,7 @@ for (const artifact of record.artifacts) {
   if (digest !== artifact.sha256) throw Error(`发行版资产哈希不符：${artifact.file}（${digest} ≠ ${artifact.sha256}）`);
 }
 
-for (const name of ['latest.json', 'latest-mehome.json']) {
+for (const name of ['latest-mehome.json']) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
   if (manifest.version !== version) throw Error(`${name} 的版本 ${manifest.version} 与项目版本 ${version} 不一致。`);
   const entries = Object.entries(manifest.platforms ?? {});
@@ -38,4 +38,4 @@ for (const name of ['latest.json', 'latest-mehome.json']) {
   }
 }
 
-console.log(`已核对 ${record.artifacts.length} 个发行版资产的大小与 SHA-256，两份更新清单均指向 v${version}。`);
+console.log(`已核对 ${record.artifacts.length} 个发行版资产的大小与 SHA-256，更新清单指向 v${version}。`);

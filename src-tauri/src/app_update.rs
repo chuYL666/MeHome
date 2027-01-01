@@ -14,9 +14,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub mod portable;
 pub mod result;
-const REPOSITORY: &str = "chuYL666/MiHome-win";
-/// 新版客户端读取的签名清单文件名。`latest.json` 继续保留旧版安装包命名，
-/// 供 1.8.3 及更早的客户端检查更新，两份清单由同一次发布同时产出。
+const REPOSITORY: &str = "chuYL666/MeHome";
+/// 客户端读取的签名清单文件名。品牌统一为 MeHome 之后只产出这一份清单。
 const MANIFEST: &str = "latest-mehome.json";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// GitHub's asset CDN can stall for minutes in mainland China while the mirror
@@ -25,9 +24,9 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const STALL: Duration = Duration::from_secs(10);
 /// 检查更新先走码云镜像，最多等这么久；镜像失败或版本落后时立刻回退 GitHub 直链。
 const MIRROR_FALLBACK_DELAY: Duration = Duration::from_secs(8);
-/// 码云镜像：`downloads` 分支只放小清单（新版读 latest-mehome.json，旧版读 latest.json）；安装包放在码云发行版附件，
+/// 码云镜像：`downloads` 分支只放小清单；安装包放在码云发行版附件，
 /// 因为码云 raw 下载大文件会要求登录。清单里的包地址统一改写为发行版附件地址。
-const GITEE_REPOSITORY: &str = "CHUYONGLIN/mihome-wins";
+const GITEE_REPOSITORY: &str = "CHUYONGLIN/MeHome";
 const GITEE_MIRROR_REF: &str = "downloads";
 const GITEE_HOST: &str = "gitee.com";
 const GITEE_RAW_HOST: &str = "raw.giteeusercontent.com";

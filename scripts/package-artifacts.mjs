@@ -48,16 +48,6 @@ if(platform==='windows-x64') {
   verifyUpdateSignature(filename,fs.readFileSync(filename+'.sig','utf8'),version);
  };
  for(const file of [...files]){ sign(path.join(output,file)); files.push(file+'.sig'); }
- // 1.8.3 及更早的客户端只认 MiHome-win- 前缀的安装包文件名，并且会校验签名。
- // 同一份二进制再按旧命名复制并单独签名一份，保证老用户能继续自动更新。
- const legacyPrefix=`MiHome-win-v${version}-${platform}`;
- for(const file of [...files]){
-  if(file.endsWith('.sig')) continue;
-  const legacy=legacyPrefix+file.slice(prefix.length);
-  fs.copyFileSync(path.join(output,file),path.join(output,legacy));
-  sign(path.join(output,legacy));
-  files.push(legacy,legacy+'.sig');
- }
 } else if(platform==='linux-x64') {
  machine(path.join(release,'mijia-desktop'),62,'elf');
  const appImage=one(walk(path.join(bundle,'appimage')).filter(name=>name.endsWith('.AppImage')),'AppImage'); machine(appImage,62,'elf'); copy(appImage,'.AppImage');
